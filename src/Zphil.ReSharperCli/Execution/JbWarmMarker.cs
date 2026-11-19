@@ -38,7 +38,8 @@ internal enum StampOutcome
 ///     that wrote it; and the solution path it was run against.
 /// </summary>
 /// <remarks>
-///     <see cref="SolutionPath" /> is for display and existence checks only, and is never combined into a
+///     <see cref="SolutionPath" /> is for display, for existence checks, and for <see cref="GoneCheckoutProof" />,
+///     which accepts it only when it derives the key in the marker's own file name. It is never combined into a
 ///     directory to copy from or delete: <c>JbWarmMarker.IsBareDirectoryName</c> constrains
 ///     <see cref="GenerationName" />, and nothing constrains the solution path.
 /// </remarks>
@@ -251,21 +252,86 @@ internal static class JbWarmMarker
     ///     <see langword="null" /> when no marker is there or it cannot be read.
     /// </summary>
     /// <remarks>
-    ///     The one mtime read behind every freshness judgement, so "recently warm" and "warm, and this old"
-    ///     cannot come to disagree. A negative span, from a moved clock or a cache home copied between
-    ///     machines, is passed through rather than hidden, for each caller to judge.
+    ///     A negative span, from a moved clock or a cache home copied between machines, is passed through
+    ///     rather than hidden, for each caller to judge.
     /// </remarks>
     internal static TimeSpan? Age(string solutionPath, string cacheHome, ILogger logger)
     {
         try
         {
-            FileInfo marker = new(PathFor(solutionPath, cacheHome));
-            return marker.Exists ? DateTime.UtcNow - marker.LastWriteTimeUtc : null;
+            return AgeOf(PathFor(solutionPath, cacheHome));
         }
         catch (Exception exception) when (FilesystemFailure.Covers(exception))
         {
             logger.LogDebug(exception, "Could not read the jb warm marker for solution {SolutionPath} in cache home {CacheHome}", solutionPath, cacheHome);
             return null;
+        }
+    }
+
+    /// <summary>
+    ///     Returns the same age for a caller holding the marker's path rather than its solution's, as one
+    ///     reading another solution's marker does.
+    /// </summary>
+    internal static TimeSpan? AgeOfMarker(string markerFilePath, ILogger logger)
+    {
+        try
+        {
+            return AgeOf(markerFilePath);
+        }
+        catch (Exception exception) when (FilesystemFailure.Covers(exception))
+        {
+            logger.LogDebug(exception, "Could not read the age of the jb warm marker {MarkerFilePath}", markerFilePath);
+            return null;
+        }
+    }
+
+    /// <summary>
+    ///     Withdraws the generation name a marker records, keeping its build, its solution path and its write
+    ///     time, and reports whether the marker now names no generation.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         For a caller about to delete the generation the marker names. A marker with an empty first line is
+    ///         the state <see cref="Stamp" /> writes when no directory matched, which every reader takes as naming
+    ///         no generation, so the directory is offered to nobody as a donor, however much of it a delete that
+    ///         fails leaves behind.
+    ///     </para>
+    ///     <para>
+    ///         The write time is put back because it is the marker's other fact, and a withdrawal is not a
+    ///         successful run. <see langword="false" /> means the caller must not delete: the marker may still
+    ///         name the generation, or may carry a write time no run gave it. The caller holds the path's
+    ///         <see cref="JbRunLock" /> lease, as a run stamping the marker does.
+    ///     </para>
+    /// </remarks>
+    internal static bool WithdrawGenerationName(string solutionPath, string cacheHome, ILogger logger)
+    {
+        try
+        {
+            string markerFilePath = PathFor(solutionPath, cacheHome);
+            List<string> lines = JbSidecar.ReadLines(markerFilePath);
+
+            if (lines.Count == 0 || lines[0].Trim().Length == 0) return true;
+
+            DateTime stampedAt = File.GetLastWriteTimeUtc(markerFilePath);
+            lines[0] = string.Empty;
+
+            using (FileStream marker = JbSidecar.OpenToWrite(solutionPath, cacheHome, Extension))
+            {
+                marker.Write(Encoding.UTF8.GetBytes(string.Join('\n', lines)));
+            }
+
+            File.SetLastWriteTimeUtc(markerFilePath, stampedAt);
+            return true;
+        }
+        catch (Exception exception) when (FilesystemFailure.Covers(exception))
+        {
+            logger.LogDebug(
+                exception,
+                "Could not withdraw the generation name from the jb warm marker for solution {SolutionPath} in cache home {CacheHome}",
+                solutionPath,
+                cacheHome);
+
+            return false;
         }
     }
 
@@ -313,6 +379,16 @@ internal static class JbWarmMarker
             logger.LogDebug(exception, "Could not look for the jb warm marker for solution {SolutionPath} in cache home {CacheHome}", solutionPath, cacheHome);
             return true;
         }
+    }
+
+    /// <summary>
+    ///     Reads how long ago the marker at <paramref name="markerFilePath" /> was written, or
+    ///     <see langword="null" /> when no marker is there.
+    /// </summary>
+    private static TimeSpan? AgeOf(string markerFilePath)
+    {
+        FileInfo marker = new(markerFilePath);
+        return marker.Exists ? DateTime.UtcNow - marker.LastWriteTimeUtc : null;
     }
 
     /// <summary>

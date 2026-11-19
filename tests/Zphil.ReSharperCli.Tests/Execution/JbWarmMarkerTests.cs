@@ -381,6 +381,63 @@ public sealed class JbWarmMarkerTests : IDisposable
         JbWarmMarker.IsFreshWithin(SolutionPath, _environment.CreateTempDirectory(), OneHour, NullLogger.Instance).ShouldBeFalse();
     }
 
+    [Fact]
+    public void WithdrawGenerationName_MarkerNamingAGeneration_BlanksTheNameAndKeepsEverythingElse()
+    {
+        // A marker stamped three days ago, over a generation that is still on disk: the state a
+        // reclaim finds before its first delete.
+        CacheHomes.PlantWarmDonor(_cacheHome, SolutionPath, "2026.2.1");
+        CacheHomes.BackDateWarmMarker(_cacheHome, SolutionPath, TimeSpan.FromDays(3));
+        string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
+        DateTime stampedAt = File.GetLastWriteTimeUtc(markerPath);
+
+        bool withdrawn = JbWarmMarker.WithdrawGenerationName(SolutionPath, _cacheHome, NullLogger.Instance);
+
+        // The name line is empty and the other two are where they were, so the directory still on
+        // disk is no longer named. The write time is the old one: a withdrawal is not a successful run, and a
+        // fresh time would read as one.
+        withdrawn.ShouldBeTrue();
+        File.ReadAllText(markerPath).ShouldBe($"\n2026.2.1\n{SolutionPath}");
+        File.GetLastWriteTimeUtc(markerPath).ShouldBe(stampedAt);
+    }
+
+    [Fact]
+    public void WithdrawGenerationName_NoMarker_ReportsNothingNamedAndWritesNone()
+    {
+        bool withdrawn = JbWarmMarker.WithdrawGenerationName(SolutionPath, _cacheHome, NullLogger.Instance);
+
+        // Nothing names a generation, which is all the caller asked for, and no marker is created to
+        // say a run succeeded.
+        withdrawn.ShouldBeTrue();
+        File.Exists(JbWarmMarker.PathFor(SolutionPath, _cacheHome)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void WithdrawGenerationName_MarkerThatCannotBeOpened_ReportsFailureSoTheCallerDeletesNothing()
+    {
+        // Another handle holds the marker exclusively, so it goes on naming its generation.
+        CacheHomes.PlantWarmDonor(_cacheHome, SolutionPath);
+        string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
+
+        bool withdrawn;
+        using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            withdrawn = JbWarmMarker.WithdrawGenerationName(SolutionPath, _cacheHome, NullLogger.Instance);
+        }
+
+        withdrawn.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void AgeOfMarker_MarkerThatIsNotThere_IsNullRatherThanAncient()
+    {
+        // A missing file's write time reads as the year 1601, which as an age would make a marker
+        // deleted a moment ago the oldest one in the cache home.
+        string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
+
+        JbWarmMarker.AgeOfMarker(markerPath, NullLogger.Instance).ShouldBeNull();
+    }
+
     /// <summary>
     ///     Asserts that a marker holding <paramref name="content" /> names no generation, with every directory
     ///     the content could resolve to planted, so the refusal is the bare-name guard's rather than a missing

@@ -14,10 +14,14 @@ namespace Zphil.ReSharperCli.Tests.Documentation;
 /// </remarks>
 public sealed partial class IconSiteTests
 {
-    /// <summary>The raw host that serves this repository's committed files, and the only one an icon may cite.</summary>
+    /// <summary>
+    ///     The raw host that serves this repository's committed files, and the only one an icon may cite.
+    /// </summary>
     private const string RawContentPrefix = "https://raw.githubusercontent.com/andypgray/resharper-cli-mcp/main/";
 
-    /// <summary>The registry rejects an icon source over this length, which rules a base64 data URI out of that channel.</summary>
+    /// <summary>
+    ///     The registry rejects an icon source over this length, which rules a base64 data URI out of that channel.
+    /// </summary>
     private const int RegistryIconSourceMaxLength = 255;
 
     [GeneratedRegex(@"<None\s+Include=""(?<include>[^""]*assets[^""]+)""\s+Pack=""true""\s+PackagePath=""(?<path>[^""]+)""")]
@@ -30,13 +34,11 @@ public sealed partial class IconSiteTests
     [Fact]
     public void NuGetPackageIcon_NamesAnAssetThatThePackIncludes()
     {
-        // Arrange
         string csproj = Csproj();
 
-        // Act
         Match packed = PackedAssetItem().Match(csproj);
 
-        // Assert — <PackageIcon> is a path *inside* the package, so it only resolves if a Pack item puts
+        // <PackageIcon> is a path *inside* the package, so it only resolves if a Pack item puts
         // the file there. The two are written apart in the csproj and are one fact.
         string iconFile = ProductCsprojAssertions.ShouldDeclareCsprojElement(
             "PackageIcon", "The csproj must declare a <PackageIcon> for nuget.org to render one.");
@@ -57,10 +59,9 @@ public sealed partial class IconSiteTests
     [Fact]
     public void CursorManifestLogo_NamesACommittedRender()
     {
-        // Act — the path is repo-relative, and Cursor resolves it against raw.githubusercontent.
+        // The path is repo-relative, and Cursor resolves it against raw.githubusercontent.
         string? logo = RepoManifest.ReadString(".cursor-plugin/plugin.json", "/logo");
 
-        // Assert
         string path = logo.ShouldNotBeNull(".cursor-plugin/plugin.json is the only manifest that can carry a logo.");
         File.Exists(Path.Combine(RepoRoot.Location, path)).ShouldBeTrue(
             $"{path} must be committed: a listing importer fetches this path from the repository and "
@@ -76,13 +77,10 @@ public sealed partial class IconSiteTests
     [Fact]
     public void BundlePackScript_StagesTheCommittedRenderTheManifestNames()
     {
-        // Arrange
         string script = RepoRoot.ReadText("mcpb", "pack.sh");
 
-        // Act
         Match staged = StagedBundleIcon().Match(script);
 
-        // Assert
         staged.Success.ShouldBeTrue(
             "mcpb/pack.sh must copy a render from assets/ into the staging directory as the bundle's icon.");
 
@@ -100,10 +98,8 @@ public sealed partial class IconSiteTests
     [Fact]
     public void RegistryIcons_AreHttpsUrlsWithinTheRegistryCap()
     {
-        // Act
         IReadOnlyList<RegistryIcon> icons = RegistryIcons();
 
-        // Assert
         icons.ShouldNotBeEmpty("server.json must declare icons for a registry listing to render one.");
 
         foreach (RegistryIcon icon in icons)
@@ -125,10 +121,8 @@ public sealed partial class IconSiteTests
     [Fact]
     public void RegistryIcons_PointAtCommittedRendersOfTheDeclaredSize()
     {
-        // Act
         IReadOnlyList<RegistryIcon> icons = RegistryIcons();
 
-        // Assert
         foreach (RegistryIcon icon in icons)
         {
             icon.Source.ShouldStartWith(

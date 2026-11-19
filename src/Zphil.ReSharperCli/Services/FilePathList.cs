@@ -15,10 +15,6 @@ namespace Zphil.ReSharperCli.Services;
 ///         at the tool edge makes both work.
 ///     </para>
 ///     <para>
-///         It is also the one home of the rules that classify an entry (a wildcard for <c>jb</c> to expand or
-///         not, a file that is there or not), so no two tools can disagree about the same argument.
-///     </para>
-///     <para>
 ///         Splitting and translation apply at different depths. Splitting happens at the tool edge, before
 ///         validation, so the error names the fragment that is wrong. Translating an entry into the spelling
 ///         <c>jb</c> matches (<see cref="ToIncludePattern" />, or <see cref="ToFilterIncludePattern" /> through a
@@ -70,10 +66,6 @@ internal static class FilePathList
     ///     Returns the absolute path <paramref name="entry" /> resolves to against
     ///     <paramref name="solutionDirectory" /> (an absolute entry ignores it).
     /// </summary>
-    /// <remarks>
-    ///     The one spelling of the resolution rule, so a change to how an entry maps to a file cannot leave its
-    ///     users pointing at different paths.
-    /// </remarks>
     public static string Resolve(string entry, string solutionDirectory)
     {
         return Path.GetFullPath(entry, solutionDirectory);
@@ -85,10 +77,9 @@ internal static class FilePathList
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The one spelling of the jb-pattern rule, as <see cref="Resolve" /> is the one spelling of the
-    ///         filesystem rule. It never throws: it runs on the way to <c>jb</c>, after validation has already
-    ///         judged the entry, so an entry the runtime rejects outright is passed through verbatim rather than
-    ///         failing a call that validation let through.
+    ///         It never throws: it runs on the way to <c>jb</c>, after validation has already judged the entry, so
+    ///         an entry the runtime rejects outright is passed through verbatim rather than failing a call that
+    ///         validation let through.
     ///     </para>
     ///     <para>
     ///         <c>--include</c> takes "a set of relative paths" and wildcards, per <c>jb</c>'s own help text,
@@ -181,10 +172,6 @@ internal static class FilePathList
     /// <summary>
     ///     Determines whether <paramref name="entry" /> names a file that exists, per <see cref="Resolve" />.
     /// </summary>
-    /// <remarks>
-    ///     Shared with <see cref="FindMissing" /> so the "is this a real file" rule that decides whether to
-    ///     split cannot drift from the one that decides whether to fail the call.
-    /// </remarks>
     public static bool ResolvesToExistingFile(string entry, string solutionDirectory)
     {
         try

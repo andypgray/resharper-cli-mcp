@@ -24,10 +24,7 @@ internal static class IssueMarkdownFormatter
     internal const string FullReportHint =
         "Set report to Markdown to have every finding written to a file with its own message.";
 
-    /// <summary>
-    ///     Both remedies, in the order a caller should consider them, so any surface offering both spells each
-    ///     as the reduction note does.
-    /// </summary>
+    /// <summary>Both remedies, in the order a caller should consider them.</summary>
     internal const string TruncationRemedy = NarrowingHint + " " + FullReportHint;
 
     private const int MaxListedFiles = 8; // Medium: files still listed individually
@@ -132,10 +129,6 @@ internal static class IssueMarkdownFormatter
     ///     Joins <paramref name="items" /> with <c>", "</c>, listing at most <paramref name="maxListed" />
     ///     before the tail collapses to <c>(+N more)</c>.
     /// </summary>
-    /// <remarks>
-    ///     The one spelling of that collapse, so the shape an agent pattern-matches on cannot drift between the
-    ///     surfaces that render it.
-    /// </remarks>
     internal static string Collapse(IReadOnlyList<string> items, int maxListed)
     {
         if (items.Count <= maxListed) return string.Join(", ", items);

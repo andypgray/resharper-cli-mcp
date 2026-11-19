@@ -110,9 +110,8 @@ internal sealed class InspectService(JbRunner jbRunner)
     ///     deletes the directory best-effort when the run is over.
     /// </summary>
     /// <remarks>
-    ///     One output-file lifecycle for every inspect run, so it cannot drift between a real call and a
-    ///     warm-up. <paramref name="prefix" /> differs by kind of run: the path rides jb's command line, which is
-    ///     how an operator tells a pre-warm process from a real one.
+    ///     <paramref name="prefix" /> differs by kind of run: the path rides jb's command line, which is how an
+    ///     operator tells a pre-warm process from a real one.
     /// </remarks>
     private static async Task<T> WithSarifScratchAsync<T>(string prefix, Func<string, Task<T>> run)
     {

@@ -1,10 +1,6 @@
 namespace Zphil.ReSharperCli.Tests.TestSupport;
 
 /// <summary>Provides the <c>.DotSettings</c> shapes a test plants on disk.</summary>
-/// <remarks>
-///     Shared so every layer that reads the declared-profile entry is tested against the same XML: private
-///     copies of it could drift apart silently.
-/// </remarks>
 internal static class DotSettingsFixtures
 {
     private const string Header =

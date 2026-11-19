@@ -6,11 +6,6 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 ///     Reads one value out of one of the repository's JSON install manifests, addressed by JSON pointer, such
 ///     as <c>/description</c> or <c>/packages/0/version</c>.
 /// </summary>
-/// <remarks>
-///     The pointer walk lives here rather than once per test: a second copy is free to read
-///     <c>/plugins/0/description</c> differently, and the symptom would be a test failing about the manifest
-///     rather than about the walk.
-/// </remarks>
 internal static class RepoManifest
 {
     /// <summary>

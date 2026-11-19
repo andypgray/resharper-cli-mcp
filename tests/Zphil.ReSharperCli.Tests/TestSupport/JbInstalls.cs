@@ -28,7 +28,6 @@ internal static class JbInstalls
     ///     Plants the <c>dotnet tool</c> shim under <paramref name="home" />, at the path the locator's own
     ///     global-tools candidate names, and returns the file's path.
     /// </summary>
-    /// <remarks>Taking the path from the locator makes the file planted the one the product looks for.</remarks>
     public static string PlantGlobalToolShim(string home)
     {
         string file = JbLocator.Candidates(home).Last();

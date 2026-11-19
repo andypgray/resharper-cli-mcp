@@ -290,11 +290,9 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
     ///     Represents how one candidate's probe ended: the version it reported, or <see langword="null" /> with
     ///     a clause naming why it is not the <c>jb</c> to run.
     /// </summary>
-    /// <remarks>
-    ///     One clause serves both the per-candidate log line and the "Tried:" list in the user-facing error, so
-    ///     what the log says about a candidate and what the error says about it cannot drift apart.
-    /// </remarks>
-    /// <param name="Version">The version parsed from the probe's output, or <see langword="null" /> on any failure.</param>
+    /// <param name="Version">
+    ///     The version parsed from the probe's output, or <see langword="null" /> on any failure.
+    /// </param>
     /// <param name="Detail">What happened, phrased to follow the candidate's name.</param>
     /// <param name="Evidence">
     ///     What this probe proved about the candidate. It defaults to <see cref="ProbeEvidence.NotStarted" /> so
@@ -332,7 +330,9 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
         /// <summary>The candidate ran to an exit, whether or not it reported a version — so one is installed.</summary>
         Ran = 1,
 
-        /// <summary>The candidate was still running at <see cref="ProbeTimeout" /> — one is installed, and was slow.</summary>
+        /// <summary>
+        ///     The candidate was still running at <see cref="ProbeTimeout" /> — one is installed, and was slow.
+        /// </summary>
         TimedOut = 2
     }
 }

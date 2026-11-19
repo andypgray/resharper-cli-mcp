@@ -20,7 +20,7 @@ public sealed class JbRunTimeoutTests
     public void Default_IsSixHundredSeconds()
     {
         // The number matters as well as the lever: a cold whole-solution analysis needs more than five
-        // minutes, and no MCP client imposes a shorter limit of its own.
+        // minutes, and an MCP client's own tool-call limit is typically far longer.
         JbRunTimeout.Default.ShouldBe(TimeSpan.FromSeconds(600));
     }
 

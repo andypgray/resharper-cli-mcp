@@ -32,10 +32,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_Full_ListsEveryEntryWithStatus()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(Mixed(), DetailLevel.Full);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 3 hashed file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -48,10 +46,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_High_CollapsesUnchangedToCount()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(Mixed(), DetailLevel.High);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 3 hashed file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -64,10 +60,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_Medium_CollapsesUnchangedAndPattern()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(Mixed(), DetailLevel.Medium);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 3 hashed file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -80,10 +74,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_Low_ListsChangedOnly()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(Mixed(), DetailLevel.Low);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 3 hashed file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -96,10 +88,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_Minimal_IsSingleLineOfCounts()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(Mixed(), DetailLevel.Minimal);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 3 hashed file(s) changed on disk. "
             + "(1 unchanged, 1 unknown, 1 pattern(s) not listed.)");
@@ -112,10 +102,8 @@ public sealed class CleanupSummaryFormatterTests
         CleanupOutcome outcome = new(
             "Built-in: Full Cleanup", [new CleanupEntry("src/Probe.cs", CleanupFileStatus.Changed)]);
 
-        // Act
         string summary = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 1 of 1 file(s) changed on disk:\n"
             + "  - src/Probe.cs (changed)");
@@ -134,10 +122,8 @@ public sealed class CleanupSummaryFormatterTests
                 new CleanupEntry("src/C.cs", CleanupFileStatus.Changed)
             ]);
 
-        // Act
         string summary = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 3 file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -158,11 +144,10 @@ public sealed class CleanupSummaryFormatterTests
                 new CleanupEntry("lib/*.cs", CleanupFileStatus.Pattern)
             ]);
 
-        // Act
         string full = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
         string minimal = CleanupSummaryFormatter.Format(outcome, DetailLevel.Minimal);
 
-        // Assert — Minimal's tail also drops the zero category between two non-zero ones.
+        // Minimal's tail also drops the zero category between two non-zero ones.
         full.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 1 of 2 hashed file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -187,10 +172,8 @@ public sealed class CleanupSummaryFormatterTests
                 new CleanupEntry("src/C.cs", CleanupFileStatus.StatusUnknown)
             ]);
 
-        // Act
         string summary = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 1 of 2 hashed file(s) changed on disk:\n"
             + "  - src/A.cs (changed)\n"
@@ -216,10 +199,9 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_EveryEntryAWildcardAtFull_ReportsNoCountAndSaysWhy()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(AllWildcards(), DetailLevel.Full);
 
-        // Assert — and it affirms the work happened, which is the job CleanupRanInFull cannot do from inside
+        // The summary also affirms the work happened, which is the job CleanupRanInFull cannot do from inside
         // a reduction note that an all-wildcard run is far too small to trigger.
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". Every entry was a wildcard pattern: "
@@ -235,10 +217,8 @@ public sealed class CleanupSummaryFormatterTests
         // Minimal is where a squeezed budget lands, and it is the one line an agent reads whole. The header
         // must not reacquire the ratio on the way down the ladder.
 
-        // Act
         string summary = CleanupSummaryFormatter.Format(AllWildcards(), DetailLevel.Minimal);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". Every entry was a wildcard pattern: "
             + "jb cleaned what they matched, and this server hashes named files only, so it cannot report a "
@@ -257,10 +237,8 @@ public sealed class CleanupSummaryFormatterTests
                 new CleanupEntry("src/B.cs", CleanupFileStatus.Changed)
             ]);
 
-        // Act
         string summary = CleanupSummaryFormatter.Format(outcome, DetailLevel.Minimal);
 
-        // Assert
         summary.ShouldBe("Cleanup completed with profile \"Built-in: Full Cleanup\". 2 of 2 file(s) changed on disk.");
     }
 
@@ -271,7 +249,6 @@ public sealed class CleanupSummaryFormatterTests
         // header change that reintroduces the ratio fails here whichever level it reintroduces it at.
         CleanupOutcome outcome = AllWildcards();
 
-        // Act / Assert
         DetailLevels.RenderEach(level => CleanupSummaryFormatter.Format(outcome, level))
             .Where(summary => summary.Value.Contains("0 of 0", StringComparison.OrdinalIgnoreCase))
             .ShouldBeEmpty();
@@ -299,10 +276,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_EveryNamedFileUnreadableAtFull_ReportsNoCountAndSaysWhy()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(NoneReadable(), DetailLevel.Full);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". Every named file was unreadable before "
             + "or after the run, so this server cannot say whether jb changed them:\n"
@@ -314,10 +289,8 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Format_EveryNamedFileUnreadableAtMinimal_StillReportsNoCount()
     {
-        // Act
         string summary = CleanupSummaryFormatter.Format(NoneReadable(), DetailLevel.Minimal);
 
-        // Assert
         summary.ShouldBe(
             "Cleanup completed with profile \"Built-in: Full Cleanup\". Every named file was unreadable before "
             + "or after the run, so this server cannot say whether jb changed them. (3 unknown not listed.)");
@@ -330,7 +303,6 @@ public sealed class CleanupSummaryFormatterTests
         // level of the ladder.
         CleanupOutcome outcome = NoneReadable();
 
-        // Act / Assert
         DetailLevels.RenderEach(level => CleanupSummaryFormatter.Format(outcome, level))
             .Where(summary => summary.Value.Contains("0 of", StringComparison.OrdinalIgnoreCase))
             .ShouldBeEmpty();
@@ -339,7 +311,7 @@ public sealed class CleanupSummaryFormatterTests
     [Fact]
     public void Render_ManyEntriesSmallBudget_DegradesGracefullyInsteadOfMidListChop()
     {
-        // Arrange — a solution-wide outcome too large to list in full, against a budget one character short
+        // A solution-wide outcome too large to list in full, against a budget one character short
         // of the Medium rendering: Medium cannot fit, and Low plus its reduction note does. That
         // proves ProgressiveRenderer walks Full -> High -> Medium (each too large) down to Low (fits) with
         // the real formatter, appending the DETAIL REDUCED note rather than hard-chopping a listing mid-line.
@@ -356,11 +328,9 @@ public sealed class CleanupSummaryFormatterTests
         string full = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
         int maxChars = CleanupSummaryFormatter.Format(outcome, DetailLevel.Medium).Length - 1;
 
-        // Act
         string result = ProgressiveRenderer.Render(
             outcome, CleanupSummaryFormatter.Format, maxChars, CleanupSummaryFormatter.DescribeReduction).Text;
 
-        // Assert
         full.Length.ShouldBeGreaterThan(maxChars); // precondition: Full did not fit
         result.Length.ShouldBeLessThanOrEqualTo(maxChars); // note included, so the budget holds
         result.ShouldStartWith("Cleanup completed with profile \"Built-in: Full Cleanup\"."); // header intact, no mid-line chop
@@ -376,7 +346,7 @@ public sealed class CleanupSummaryFormatterTests
     public void DescribeReduction_EveryLevel_SaysTheCleanupItselfStillRanInFull()
     {
         // A shrinking report is the one place an agent could read "fewer files listed" as "fewer files
-        // cleaned". A loop over the enum rather than rows, so a level added later is covered without an edit.
+        // cleaned".
         DetailLevels.RenderEach(CleanupSummaryFormatter.DescribeReduction)
             .Where(note => !note.Value.EndsWith("The cleanup itself ran in full; only the report shrank.", StringComparison.Ordinal))
             .ShouldBeEmpty();

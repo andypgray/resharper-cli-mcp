@@ -29,12 +29,11 @@ public sealed class ProgressSinkTests
     [Fact]
     public async Task Send_ManyThreadsAtOnce_NumbersEveryNotificationInTheOrderItIsWritten()
     {
-        // Arrange — the difficulty is that every link starts with a forced yield, so a send is always still
+        // The difficulty is that every link starts with a forced yield, so a send is always still
         // outstanding when the next line arrives: a counter taken before the send is one that can be overtaken.
         const int lines = 200;
         Sends sends = new();
 
-        // Act
         await using (ProgressSink sink = new(sends.SendAsync, NullLogger.Instance))
         {
             await Parallel.ForAsync(0, lines, Ct, async (index, _) =>
@@ -44,7 +43,7 @@ public sealed class ProgressSinkTests
             });
         }
 
-        // Assert — contiguous from one and in that order: MCP asks only that `progress` increase, and the sink
+        // Contiguous from one and in that order: MCP asks only that `progress` increase, and the sink
         // promises more. The values are read in the order the sends started, so this fails if a later number
         // reached one first.
         IReadOnlyList<int> written = sends.Items.Select(sent => sent.Value).ToList();
@@ -54,7 +53,7 @@ public sealed class ProgressSinkTests
     [Fact]
     public async Task Send_OneSlowSend_DoesNotLetTheNextOneOvertakeIt()
     {
-        // Arrange — a transposition in miniature: the first send is held open while a second is queued, so
+        // A transposition in miniature: the first send is held open while a second is queued, so
         // a sink that numbered outside the send would hand out 2 and let it reach the wire first.
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Sends sends = new() { Hold = release.Task };
@@ -63,12 +62,11 @@ public sealed class ProgressSinkTests
 
         try
         {
-            // Act
             sink.Send("first");
             await sends.WaitForAsync(1, Ct);
             sink.Send("second");
 
-            // Assert — the second send has not started, let alone taken a number, while the first is in flight.
+            // The second send has not started, let alone taken a number, while the first is in flight.
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
             sends.Items.ShouldHaveSingleItem();
         }
@@ -87,7 +85,7 @@ public sealed class ProgressSinkTests
     [Fact]
     public async Task DisposeAsync_ASendStillInFlight_DrainsItBeforeReturning()
     {
-        // Arrange — this is what keeps the last notification ahead of the result frame: the tool method
+        // This is what keeps the last notification ahead of the result frame: the tool method
         // disposes the sink after its answer is built and before the SDK writes it.
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Sends sends = new() { Hold = release.Task };
@@ -96,30 +94,27 @@ public sealed class ProgressSinkTests
         sink.Send("queued");
         await sends.WaitForAsync(1, Ct);
 
-        // Act
         ValueTask disposal = sink.DisposeAsync();
         disposal.IsCompleted.ShouldBeFalse();
 
         release.SetResult();
         await disposal;
 
-        // Assert
         sends.Items.ShouldHaveSingleItem().Message.ShouldBe("queued");
     }
 
     [Fact]
     public async Task Send_AfterDisposal_WritesNothing()
     {
-        // Arrange — the run's heartbeat is stopped before this point, but a line arriving late has to be
+        // The run's heartbeat is stopped before this point, but a line arriving late has to be
         // harmless, not only unlikely: written now it would land after the result.
         Sends sends = new();
         ProgressSink sink = new(sends.SendAsync, NullLogger.Instance);
         await sink.DisposeAsync();
 
-        // Act
         sink.Send("too late");
 
-        // Assert — and nothing turns up afterwards either, which a queued send would.
+        // And nothing turns up afterwards either, which a queued send would.
         await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
         sends.Items.ShouldBeEmpty();
     }
@@ -127,11 +122,10 @@ public sealed class ProgressSinkTests
     [Fact]
     public async Task Send_TheSendThrows_KeepsGoingAndDoesNotReuseTheNumber()
     {
-        // Arrange — a client that went away mid-run faults every send from then on. A value spent on a frame
+        // A client that went away mid-run faults every send from then on. A value spent on a frame
         // that may already be half-written cannot be handed out again.
         Sends sends = new() { ThrowOn = 2 };
 
-        // Act
         await using (ProgressSink sink = new(sends.SendAsync, NullLogger.Instance))
         {
             sink.Send("first");
@@ -139,7 +133,7 @@ public sealed class ProgressSinkTests
             sink.Send("third");
         }
 
-        // Assert — three attempts, three distinct numbers, and the failure neither stopped the chain nor
+        // Three attempts, three distinct numbers, and the failure neither stopped the chain nor
         // renumbered what followed it.
         sends.Items.Select(sent => sent.Value).ShouldBe([1, 2, 3]);
     }
@@ -155,16 +149,15 @@ public sealed class ProgressSinkTests
     [Fact]
     public async Task For_AClientThatSentNoProgressToken_IsASinkThatAcceptsAndDiscards()
     {
-        // Arrange — the heartbeat above the sink still has to run, because it is what leaves JbRunProgress with
+        // The heartbeat above the sink still has to run, because it is what leaves JbRunProgress with
         // a file count for the timeout message even for a client that never asked to watch.
         var server = Substitute.For<McpServer>();
         RequestContext<CallToolRequestParams> context =
             Dispatched(new CallToolRequestParams { Name = "resharper_inspect" }, server);
 
-        // Act
         ProgressSink? sink = ProgressSink.For(context, NullLogger.Instance);
 
-        // Assert — a sink, not a null one, and one that swallows rather than throwing on a missing token. The
+        // A sink, not a null one, and one that swallows rather than throwing on a missing token. The
         // drain runs any send the line started, so nothing reaching the server after it means nothing was sent.
         sink.ShouldNotBeNull();
         sink.Send("nobody is listening");
@@ -175,14 +168,12 @@ public sealed class ProgressSinkTests
     [Fact]
     public async Task For_ARequestCarryingNoParamsAtAll_IsStillASinkRatherThanAThrow()
     {
-        // Arrange — a context with no params is constructible, and the SDK guards its own read of them the
+        // A context with no params is constructible, and the SDK guards its own read of them the
         // same way. Throwing here would fail a tool call over a channel the caller never asked for.
         RequestContext<CallToolRequestParams> context = Dispatched(null!);
 
-        // Act
         ProgressSink? sink = ProgressSink.For(context, NullLogger.Instance);
 
-        // Assert
         sink.ShouldNotBeNull();
         sink.Send("nobody is listening");
         await sink.DisposeAsync();
@@ -200,7 +191,9 @@ public sealed class ProgressSinkTests
             server ?? Substitute.For<McpServer>(), new JsonRpcRequest { Method = "tools/call" }, parameters);
     }
 
-    /// <summary>Represents one send; <paramref name="Value" /> is the <c>progress</c> counter the sink assigned.</summary>
+    /// <summary>
+    ///     Represents one send; <paramref name="Value" /> is the <c>progress</c> counter the sink assigned.
+    /// </summary>
     private sealed record Sent(int Value, string Message);
 
     /// <summary>Provides a send that records what it was given and can be made slow or failing.</summary>

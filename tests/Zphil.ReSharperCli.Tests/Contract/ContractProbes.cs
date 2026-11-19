@@ -120,7 +120,9 @@ internal sealed record SarifArtifactsProbe(
 internal sealed record LinkedUsingProbe(string? SolutionWideBecause, LinkedUsingPass AsDecided, LinkedUsingPass OwnerOnly);
 
 /// <summary>Records one cleanup pass over the linked file.</summary>
-/// <param name="Status">What the product classified the file as, or <see langword="null" /> when the pass failed.</param>
+/// <param name="Status">
+///     What the product classified the file as, or <see langword="null" /> when the pass failed.
+/// </param>
 /// <param name="UsingKept">Whether the using survived, or <see langword="null" /> when the pass failed.</param>
 /// <param name="Failure">Why the pass failed, or <see langword="null" /> when it ran.</param>
 internal sealed record LinkedUsingPass(CleanupFileStatus? Status, bool? UsingKept, string? Failure)

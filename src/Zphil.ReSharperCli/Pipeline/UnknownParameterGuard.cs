@@ -74,7 +74,9 @@ internal static class UnknownParameterGuard
             : [];
     }
 
-    /// <summary>Returns the argument keys <paramref name="tool" />'s schema requires, or empty when it requires none.</summary>
+    /// <summary>
+    ///     Returns the argument keys <paramref name="tool" />'s schema requires, or empty when it requires none.
+    /// </summary>
     private static List<string> RequiredNames(Tool tool)
     {
         return tool.InputSchema.TryGetProperty("required", out JsonElement required)

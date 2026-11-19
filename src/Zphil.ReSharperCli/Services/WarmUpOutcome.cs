@@ -27,9 +27,9 @@ internal enum WarmUpOutcome
 
     /// <summary>
     ///     The pre-warm stood aside without starting <c>jb</c>, rather than fork a cold cache generation: a call
-    ///     the user was waiting on was already in flight, or another process held the generation. These are one
-    ///     outcome because they are one decision, that the cache belongs to whoever needs it, and none of them
-    ///     cost anything.
+    ///     the user was waiting on was already in flight, the run slot was taken, or the generation was held.
+    ///     These are one outcome because they are one decision, that the cache belongs to whoever needs it, and
+    ///     none of them cost anything.
     /// </summary>
     Skipped,
 

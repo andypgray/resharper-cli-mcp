@@ -5,10 +5,9 @@ namespace Zphil.ReSharperCli.Formatting;
 ///     "1 minute 30 seconds".
 /// </summary>
 /// <remarks>
-///     The one spelling for every surface that names a span of time, so the same value cannot read differently
-///     in two places. The leftover seconds are spelled out rather than rounded into the minute count because the
-///     run cap is configured in seconds: a cap someone set to 90 must not report itself as two minutes, or the
-///     message contradicts the value they chose.
+///     The leftover seconds are spelled out rather than rounded into the minute count because the run cap is
+///     configured in seconds: a cap someone set to 90 must not report itself as two minutes, or the message
+///     contradicts the value they chose.
 /// </remarks>
 internal static class DurationFormatter
 {

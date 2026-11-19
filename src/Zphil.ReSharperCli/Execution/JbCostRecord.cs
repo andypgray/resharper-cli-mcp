@@ -70,8 +70,7 @@ internal static class JbCostRecord
     }
 
     /// <summary>
-    ///     Returns a band's one spelling, shared by the tokens in the file and the prose that quotes a figure,
-    ///     so the two cannot come to disagree.
+    ///     Returns a band's one spelling, shared by the tokens in the file and the prose that quotes a figure.
     /// </summary>
     internal static string Label(JbCostBand band)
     {

@@ -51,7 +51,9 @@ internal readonly record struct SpawnCommand(string FileName, IReadOnlyList<stri
 /// </remarks>
 internal sealed class ChildProcessLifetime : IDisposable
 {
-    /// <summary>The Windows guarantee: the kernel kills the whole job when this process's handle to it closes.</summary>
+    /// <summary>
+    ///     The Windows guarantee: the kernel kills the whole job when this process's handle to it closes.
+    /// </summary>
     internal const string KillOnJobClose = "kill-on-job-close";
 
     /// <summary>The Linux guarantee: the kernel signals <c>jb</c> when the thread that forked it goes.</summary>

@@ -32,7 +32,7 @@ public sealed class JbSidecarTests : IDisposable
     [Fact(Skip = "Only Windows folds a key's case.", SkipUnless = nameof(OnWindows))]
     public void ComputeKey_OnWindows_TwoSpellingsOfOnePath_ShareOneKey()
     {
-        // Assert — NTFS reads both spellings as one solution, so they must share one lock rather than fork it.
+        // NTFS reads both spellings as one solution, so they must share one lock rather than fork it.
         JbSidecar.ComputeKey(SolutionPath.ToUpperInvariant(), _cacheHome.ToUpperInvariant())
             .ShouldBe(JbSidecar.ComputeKey(SolutionPath, _cacheHome));
     }
@@ -40,7 +40,7 @@ public sealed class JbSidecarTests : IDisposable
     [Fact]
     public void ComputeKey_FoldsPathsThatNameTheSameCacheGeneration()
     {
-        // Assert — a trailing separator must not fork one generation's lock into two...
+        // A trailing separator must not fork one generation's lock into two...
         JbSidecar.ComputeKey(SolutionPath, _cacheHome + Path.DirectorySeparatorChar)
             .ShouldBe(JbSidecar.ComputeKey(SolutionPath, _cacheHome));
 
@@ -52,15 +52,13 @@ public sealed class JbSidecarTests : IDisposable
     [Fact]
     public void FindAll_ReadsBackWhatPathForComposed()
     {
-        // Arrange — the compose/parse round trip, beside a same-keyed sidecar of another extension that a
+        // The compose/parse round trip, beside a same-keyed sidecar of another extension that a
         // filtered enumeration must not surface.
         File.WriteAllText(JbSidecar.PathFor(SolutionPath, _cacheHome, "warm"), string.Empty);
         File.WriteAllText(JbSidecar.PathFor(SolutionPath, _cacheHome, "lock"), string.Empty);
 
-        // Act
         List<(string Key, string SidecarPath)> found = JbSidecar.FindAll(_cacheHome, "warm").ToList();
 
-        // Assert
         (string Key, string SidecarPath) marker = found.ShouldHaveSingleItem();
         marker.Key.ShouldBe(JbSidecar.ComputeKey(SolutionPath, _cacheHome));
         marker.SidecarPath.ShouldBe(JbSidecar.PathFor(SolutionPath, _cacheHome, "warm"));
@@ -69,7 +67,7 @@ public sealed class JbSidecarTests : IDisposable
     [Fact]
     public void FindAll_CacheHomeThatDoesNotExistYet_IsEmptyRatherThanThrowing()
     {
-        // Assert — nothing has ever run against this cache home, which is an answer and not a fault.
+        // Nothing has ever run against this cache home, which is an answer and not a fault.
         string missing = Path.Combine(_environment.CreateTempDirectory(), "never-created");
 
         JbSidecar.FindAll(missing, "warm").ShouldBeEmpty();
@@ -78,7 +76,7 @@ public sealed class JbSidecarTests : IDisposable
     [Fact]
     public void PathFor_EverySidecarSharesOneDirectoryWithoutColliding()
     {
-        // Assert — one directory, one key, an extension per sidecar: the scheme that keeps a change to any of
+        // One directory, one key, an extension per sidecar: the scheme that keeps a change to any of
         // them from silently addressing another's file, so a marker, tombstone or cost-record bug cannot clobber
         // the lock it sits beside.
         string[] sidecars =

@@ -34,13 +34,11 @@ public sealed class SarifParserPropertyTests
             ReportShape().ToArbitrary(),
             runs =>
             {
-                // Arrange
                 (string json, IReadOnlyList<string> locatedRuleIds) = BuildReport(runs);
 
-                // Act
                 List<InspectIssue> issues = SarifJson.Parse(json);
 
-                // Assert — rule ids rather than file paths: the ids carry document order, and a path would
+                // Rule ids rather than file paths: the ids carry document order, and a path would
                 // drag a platform-dependent LocalPath into an assertion that is not about paths at all.
                 issues.Select(issue => issue.RuleId).ShouldBe(
                     locatedRuleIds,
@@ -57,13 +55,11 @@ public sealed class SarifParserPropertyTests
             HostileUri().ToArbitrary(),
             uri =>
             {
-                // Arrange
                 string json = SingleResultReport(uri);
 
-                // Act
                 List<InspectIssue> issues = Should.NotThrow(() => SarifJson.Parse(json));
 
-                // Assert — what the file path becomes is deliberately unstated: a parseable file:// URI turns
+                // What the file path becomes is deliberately unstated: a parseable file:// URI turns
                 // into a platform-dependent local path, and an unparseable one cannot. What must hold either
                 // way is that the result survives, because the alternative is one malformed URI discarding a
                 // whole report the caller waited minutes for.

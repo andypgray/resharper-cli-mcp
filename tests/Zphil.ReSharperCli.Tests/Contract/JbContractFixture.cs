@@ -68,7 +68,9 @@ public sealed class JbContractFixture : IAsyncLifetime
     private const string FixtureDirectoryName = "ContractSolution";
     private const string SolutionFileName = "ContractFixture.slnx";
 
-    /// <summary>The solution with one file two projects compile, only one of which defines the symbol it tests.</summary>
+    /// <summary>
+    ///     The solution with one file two projects compile, only one of which defines the symbol it tests.
+    /// </summary>
     private const string LinkedFixtureDirectoryName = "LinkedSourceSolution";
 
     private const string LinkedSolutionFileName = "LinkedSource.slnx";
@@ -124,7 +126,9 @@ public sealed class JbContractFixture : IAsyncLifetime
 
     private FakeEnvironment? _environment;
 
-    /// <summary>The process seam every run goes through, kept so a cleanup pass can read back what jb printed.</summary>
+    /// <summary>
+    ///     The process seam every run goes through, kept so a cleanup pass can read back what <c>jb</c> printed.
+    /// </summary>
     private LineRecordingRunner? _runs;
 
     /// <summary>
@@ -172,7 +176,10 @@ public sealed class JbContractFixture : IAsyncLifetime
     /// <summary>Gets where the server wrote the solution filter the filtered passes ran through.</summary>
     internal string FilterPath { get; private set; } = "";
 
-    /// <summary>Gets what cleanup made of a file another project links, as the server decides and owner alone.</summary>
+    /// <summary>
+    ///     Gets what cleanup made of a file another project links, once as the server decides and once over
+    ///     its owner alone.
+    /// </summary>
     internal LinkedUsingProbe LinkedUsing { get; private set; } = null!;
 
     /// <summary>Gets how each subcommand answered an absolute <c>--include</c>.</summary>

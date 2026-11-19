@@ -27,7 +27,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_EveryArmWithNoFigure_ReadsExactlyAsItAlwaysHas()
     {
-        // Assert — every arm in one test, because these strings are what every consumer of the sentence
+        // Every arm in one test, because these strings are what every consumer of the sentence
         // expects and nothing else pins them together.
         Unreadable().Summary.ShouldBe("cache state unreadable");
         Cold().Summary.ShouldBe("cold (none on disk)");
@@ -40,7 +40,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_AColdRunWithARecordedCost_NamesWhatTheLastColdRunTook()
     {
-        // Assert — a cold run is minutes of silence, and the figure is what separates "slow, as expected" from
+        // A cold run is minutes of silence, and the figure is what separates "slow, as expected" from
         // "stuck".
         JbCacheState state = Cold() with { LastComparableCost = TimeSpan.FromSeconds(497) };
 
@@ -50,7 +50,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_ASeededRunWithARecordedCost_QuotesTheSeededFigureInsideTheParenthetical()
     {
-        // Assert — and the clause that follows the parenthetical stays where it is, since the figure
+        // And the clause that follows the parenthetical stays where it is, since the figure
         // describes the cache rather than the re-keying.
         JbCacheState state = Seeded() with { LastComparableCost = TimeSpan.FromSeconds(456) };
 
@@ -70,11 +70,9 @@ public sealed class JbCacheStateTests
     [InlineData("warm")]
     public void Summary_AnArmWithNoBandHandedAFigure_StillQuotesNothing(string arm)
     {
-        // Arrange
         JbCacheState withoutFigure = ArmNamed(arm);
         JbCacheState handedAFigure = withoutFigure with { LastComparableCost = TimeSpan.FromSeconds(300) };
 
-        // Assert
         handedAFigure.Summary.ShouldBe(withoutFigure.Summary);
         handedAFigure.QuotableCost.ShouldBeNull();
     }
@@ -82,7 +80,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_AGenerationAnotherJbBuildWrote_ReadsAsStaleAndNamesBothBuilds()
     {
-        // Assert — a generation another jb build left behind buys the next run nothing, so the sentence has to
+        // A generation another jb build left behind buys the next run nothing, so the sentence has to
         // say which build wrote it.
         Stale().Summary.ShouldBe($"stale (cache written by jb {AnotherJb}, this is {ThisJb}, and jb rebuilds it)");
     }
@@ -90,7 +88,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_AMarkerNamingNoJbBuild_ReadsAsStaleWithoutInventingOne()
     {
-        // Assert — a marker that names no build cannot be vouched for, so it reads as the state that costs work
+        // A marker that names no build cannot be vouched for, so it reads as the state that costs work
         // rather than the one that promises none.
         StaleWithNoRecordedBuild().Summary.ShouldBe($"stale (cache written by an earlier jb, this is {ThisJb}, and jb rebuilds it)");
     }
@@ -98,7 +96,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_AGenerationThisJbBuildWrote_ReadsWarmExactlyAsItAlwaysHas()
     {
-        // Assert — the other side of the same judgement: a marker this build wrote is the ordinary warm cache,
+        // The other side of the same judgement: a marker this build wrote is the ordinary warm cache,
         // and reads exactly as the warm arm does.
         WarmUnderThisJb().Summary.ShouldBe($"warm (14m old marker, {Generation})");
     }
@@ -106,7 +104,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_NoCurrentJbBuildKnown_IgnoresTheMarkersAndReadsWarm()
     {
-        // Assert — the off switch. A caller that cannot name its own jb has nothing to compare against, and a
+        // The off switch. A caller that cannot name its own jb has nothing to compare against, and a
         // server in that position calling every cache stale for ever would be worse than saying nothing.
         JbCacheState state = Warm() with { MarkerJbVersion = AnotherJb };
 
@@ -116,7 +114,7 @@ public sealed class JbCacheStateTests
     [Fact]
     public void Summary_AStaleCacheWithARecordedCost_QuotesTheColdFigureAndNotTheWarmOne()
     {
-        // Assert — the band and the arm are one decision. jb rebuilds this generation in place, so what the
+        // The band and the arm are one decision. jb rebuilds this generation in place, so what the
         // run is about to cost is what a cold one cost; a warm figure here would promise a minute for
         // cold-shaped work.
         JbCacheState state = Stale() with { LastComparableCost = TimeSpan.FromSeconds(116) };
@@ -137,7 +135,7 @@ public sealed class JbCacheStateTests
     [InlineData("warm", null)]
     public void CostBand_MirrorsTheSummaryArms(string arm, string? expected)
     {
-        // Assert — one arm, one band. A reset makes no difference: a cold cache is a cold cache however it came
+        // One arm, one band. A reset makes no difference: a cold cache is a cold cache however it came
         // to be empty. Warm is the arm with no band, because the last warm run predicts nothing about the next.
         JbCacheState state = ArmNamed(arm);
 
@@ -157,7 +155,7 @@ public sealed class JbCacheStateTests
     [InlineData("warm", "Warm")]
     public void Kind_NamesTheStateEachSummaryArmDescribes(string arm, string expected)
     {
-        // Assert — the kind is what a caller branches on in place of the summary's wording, so each arm's
+        // The kind is what a caller branches on in place of the summary's wording, so each arm's
         // reading has to land on the state its sentence names.
         ArmNamed(arm).Kind.ToString().ShouldBe(expected);
     }

@@ -62,8 +62,7 @@ internal enum JbCacheKind
 /// <param name="LastComparableCost">
 ///     What the last <see cref="ComparableRun" /> run starting from this same <see cref="CostBand" /> took, or
 ///     <see langword="null" /> when none has finished, the state falls in no band, or no run is comparable.
-///     <see cref="Read" /> fills it from <see cref="JbCostRecord" />, so no caller of the summary has to know the
-///     record exists.
+///     <see cref="Read" /> fills it from <see cref="JbCostRecord" />.
 /// </param>
 /// <param name="MarkerJbVersion">
 ///     Which <c>jb</c> build the warm marker says left this generation warm, or <see langword="null" /> when
@@ -122,17 +121,10 @@ internal sealed record JbCacheState(
 
     /// <summary>Gets which state the cache is in.</summary>
     /// <remarks>
-    ///     <para>
-    ///         The one place the states are told apart, so <see cref="Summary" />, <see cref="CostBand" /> and
-    ///         every reader of a run's cache state agree on which one a reading is.
-    ///     </para>
-    ///     <para>
-    ///         Seeded is decided before the marker check, because a seeded generation has no marker either and
-    ///         only the transplant knows which of the two it is. Stale is decided ahead of warm, because such a
-    ///         generation has every mark of being warm except the one that decides what it costs: <c>jb</c>
-    ///         validates a cache against its own format and rebuilds it in place, so a cache another build wrote
-    ///         buys the run nothing.
-    ///     </para>
+    ///     Seeded is decided before the marker check, because a seeded generation has no marker either and only
+    ///     the transplant knows which of the two it is. Stale is decided ahead of warm, because such a generation
+    ///     has every mark of being warm except the one that decides what it costs: <c>jb</c> validates a cache
+    ///     against its own format and rebuilds it in place, so a cache another build wrote buys the run nothing.
     /// </remarks>
     internal JbCacheKind Kind
     {

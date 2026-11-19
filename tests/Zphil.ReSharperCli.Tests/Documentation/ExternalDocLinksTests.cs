@@ -24,11 +24,10 @@ public sealed class ExternalDocLinksTests(ITestOutputHelper output)
     [Fact]
     public void ExtractsCuratedExternalDocLinks()
     {
-        // Act
         IReadOnlyList<ExternalDocLink> links = DocLinks.ExtractExternalDocLinks();
         List<string> urls = links.Select(link => link.Url).ToList();
 
-        // Assert — the curated set is present, 12 being a floor on its size rather than its exact count.
+        // The curated set is present, 12 being a floor on its size rather than its exact count.
         // Guards against a doc edit silently dropping a link, and guarantees the scheduled liveness check never
         // degrades to "0 links, all healthy".
         links.Count.ShouldBeGreaterThanOrEqualTo(12);
@@ -36,12 +35,12 @@ public sealed class ExternalDocLinksTests(ITestOutputHelper output)
         urls.ShouldContain(url => url.Contains("CleanupCode.html"));
         urls.ShouldContain(url => url.Contains("stylecop.schema.json"));
 
-        // Assert — the allowlist excludes our own repo links, badges, and the bare-domain trademark link.
+        // The allowlist excludes our own repo links, badges, and the bare-domain trademark link.
         urls.ShouldNotContain("https://www.jetbrains.com");
         urls.ShouldAllBe(url => !url.Contains("github.com/andypgray"));
         urls.ShouldAllBe(url => !url.Contains("img.shields.io"));
 
-        // Assert — every link records at least one citing file, so the stale-link report can point at it.
+        // Every link records at least one citing file, so the stale-link report can point at it.
         links.ShouldAllBe(link => link.SourceFiles.Count > 0);
     }
 
@@ -60,7 +59,6 @@ public sealed class ExternalDocLinksTests(ITestOutputHelper output)
         // if a setter threw. AllowAutoRedirect is already the SocketsHttpHandler default; set for intent.
         using SocketsHttpHandler handler = new();
         handler.AllowAutoRedirect = true;
-        // TODO: Document why — the redirect cap of 10.
         handler.MaxAutomaticRedirections = 10;
         using HttpClient client = new(handler);
         // JetBrains/Cloudflare answer empty-User-Agent requests with 403; send a real one.

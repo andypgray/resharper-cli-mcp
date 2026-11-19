@@ -26,7 +26,7 @@ public sealed class WindowsJobObjectTests
     [Fact(Skip = NotWindows, SkipUnless = nameof(OnWindows))]
     public async Task Dispose_TerminatesAChildAssignedToTheJob()
     {
-        // Arrange — a child that would otherwise outlive this test by minutes, which is what makes its exit
+        // A child that would otherwise outlive this test by minutes, which is what makes its exit
         // attributable to the job rather than to it having finished anyway.
         using var job = WindowsJobObject.Create();
         using Process child = StartLongLivedProcess();
@@ -36,12 +36,11 @@ public sealed class WindowsJobObjectTests
             job.TryAssign(child).ShouldBeTrue();
             child.HasExited.ShouldBeFalse();
 
-            // Act — closing the last handle, which the OS does on the server's behalf when it is killed. The using
+            // Closing the last handle, which the OS does on the server's behalf when it is killed. The using
             // owns the handle only if an assertion before this line fails.
             // ReSharper disable once DisposeOnUsingVariable
             job.Dispose();
 
-            // Assert
             await child.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
             child.HasExited.ShouldBeTrue();
         }
@@ -54,13 +53,12 @@ public sealed class WindowsJobObjectTests
     [Fact(Skip = NotWindows, SkipUnless = nameof(OnWindows))]
     public async Task TryAssign_AChildThatHasAlreadyExited_ReportsFailureRatherThanThrowing()
     {
-        // Arrange — the ordinary race: a spawn short enough to be over before the assignment lands. Windows
+        // The ordinary race: a spawn short enough to be over before the assignment lands. Windows
         // refuses it with ERROR_ACCESS_DENIED, which is an outcome rather than a fault.
         using var job = WindowsJobObject.Create();
         using Process child = Process.Start(new ProcessStartInfo("cmd", ["/c", "exit 0"]) { UseShellExecute = false, CreateNoWindow = true })!;
         await child.WaitForExitAsync(Ct);
 
-        // Act / Assert
         job.TryAssign(child).ShouldBeFalse();
     }
 

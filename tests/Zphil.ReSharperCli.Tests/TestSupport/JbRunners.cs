@@ -14,8 +14,7 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 ///         <see cref="JbRunYield" /> by the runner and every other caller the user waits on, and one cap is
 ///         wired to both the lock's queue wait and the run timeout. A transplanter with a lock of its own would
 ///         serialize against nothing and could touch a generation mid-run; a <see cref="CacheResetService" />
-///         with a yield of its own would compile, pass, and arbitrate against nothing at all. Both are
-///         invariants to assemble in one place rather than re-establish in every test constructor.
+///         with a yield of its own would compile, pass, and arbitrate against nothing at all.
 ///     </para>
 ///     <para>
 ///         It is also the one place the graph's loggers are wired, which is why every helper here takes an
@@ -29,7 +28,6 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 internal static class JbRunners
 {
     /// <summary>Builds the lock with a logger, for a test that has to hold or contend it itself.</summary>
-    /// <remarks>Spelled here rather than at each call site so the cap and the logger stay one decision.</remarks>
     public static JbRunLock Lock(TimeSpan? cap = null, ILoggerFactory? logs = null)
     {
         return new JbRunLock(cap ?? JbRunTimeout.Default, Logs.For<JbRunLock>(logs));

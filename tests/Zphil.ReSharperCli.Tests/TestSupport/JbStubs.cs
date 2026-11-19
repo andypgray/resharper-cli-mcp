@@ -13,8 +13,7 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 /// <remarks>
 ///     One spelling each, because these are contracts with the product rather than with any one test: the
 ///     version banner has to parse as <see cref="JbLocator" /> expects, and the SARIF has to parse as
-///     <see cref="SarifParser" /> expects. Re-spelled per test class, a change to either contract would fan out
-///     over every routing stub instead of costing this file alone.
+///     <see cref="SarifParser" /> expects.
 /// </remarks>
 internal static class JbStubs
 {

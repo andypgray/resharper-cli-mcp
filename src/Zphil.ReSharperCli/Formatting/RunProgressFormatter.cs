@@ -72,8 +72,7 @@ internal static class RunProgressFormatter
     /// </summary>
     /// <remarks>
     ///     A phase announcement arrives ahead of the first file line, so "analyzing 0 files" is reachable and
-    ///     says less than the plain phrase does. Shared so the count reads the same wherever it is restated: a
-    ///     caller who watched "analyzing 40 files" for minutes is not then told "40 file(s)" when the run fails.
+    ///     says less than the plain phrase does.
     /// </remarks>
     internal static string Files(int count)
     {

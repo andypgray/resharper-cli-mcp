@@ -60,9 +60,8 @@ internal sealed class ResharperTools(
     private const string JoinedPathsNote =
         " An element joining several paths with ; or , is split into separate paths.";
 
-    // Every tool that takes `files` anchors it the same way, so they share this text. jb's --include takes
-    // relative paths only, so an absolute one is translated before it is passed; what that cannot fix is a
-    // file in no project.
+    // jb's --include takes relative paths only, so an absolute one is translated before it is passed; what that
+    // cannot fix is a file in no project.
     private const string PathAnchorNote =
         " Each is relative to the solution root, or absolute. jb matches them against the files that belong "
         + "to a project in the solution, so one that is on disk but in no project matches nothing, which "

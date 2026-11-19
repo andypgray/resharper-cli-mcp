@@ -54,10 +54,8 @@ public sealed class SerilogConfigurationTests
     [InlineData(null, LogEventLevel.Warning)]
     public void ParseLogLevel_MapsKnownNamesAndFallsBackToWarning(string? envValue, LogEventLevel expected)
     {
-        // Act
         LogEventLevel level = SerilogConfiguration.ParseLogLevel(envValue);
 
-        // Assert
         level.ShouldBe(expected);
     }
 
@@ -67,70 +65,61 @@ public sealed class SerilogConfigurationTests
     [InlineData("Microsoft.Hosting.Lifetime")]
     public void FrameworkCategory_BelowWarning_IsDropped(string category)
     {
-        // Arrange
         CollectingSink sink = new();
         using SerilogLoggerFactory factory = Factory(sink, LogEventLevel.Debug);
         ILogger logger = factory.CreateLogger(category);
 
-        // Act
         logger.LogInformation("chatter");
         logger.LogDebug("more chatter");
         logger.LogWarning("something actually wrong");
 
-        // Assert — the warning survives, because a framework failure is still a failure.
+        // The warning survives, because a framework failure is still a failure.
         sink.Events.Select(entry => entry.Level).ShouldBe([LogEventLevel.Warning]);
     }
 
     [Fact]
     public void ServerCategory_AtInformation_Survives()
     {
-        // Arrange — the policy that drops framework chatter has to keep this, or it is silence, not a policy.
+        // The policy that drops framework chatter has to keep this, or it is silence, not a policy.
         CollectingSink sink = new();
         using SerilogLoggerFactory factory = Factory(sink, LogEventLevel.Information);
         ILogger logger = factory.CreateLogger("Zphil.ReSharperCli.Services.JbRunner");
 
-        // Act
         logger.LogInformation("jb inspectcode starting");
 
-        // Assert
         sink.Events.ShouldHaveSingleItem().Level.ShouldBe(LogEventLevel.Information);
     }
 
     [Fact]
     public void FrameworkOverride_NeverTalksBelowTheLevelAskedFor()
     {
-        // Arrange — an override is there to quiet a category. Pinned at Error because that is where a fixed
+        // An override is there to quiet a category. Pinned at Error because that is where a fixed
         // Warning override would invert the policy and leave the frameworks the only thing still talking.
         CollectingSink sink = new();
         using SerilogLoggerFactory factory = Factory(sink, LogEventLevel.Error);
         ILogger logger = factory.CreateLogger("ModelContextProtocol.Server.McpServer");
 
-        // Act
         logger.LogWarning("a warning nobody asked to see");
 
-        // Assert
         sink.Events.ShouldBeEmpty();
     }
 
     [Fact]
     public void RunIdColumn_OutsideAnyRun_RendersTheFixedWidthDefault()
     {
-        // Arrange
         CollectingSink sink = new();
         using SerilogLoggerFactory factory = Factory(sink, LogEventLevel.Information);
         ILogger logger = factory.CreateLogger("Zphil.ReSharperCli.Infrastructure.ServerLifecycle");
 
-        // Act — a startup line belongs to no run.
+        // A startup line belongs to no run.
         logger.LogInformation("started");
 
-        // Assert
         RunIdOf(sink.Events.ShouldHaveSingleItem()).ShouldBe(RunIdScope.OutsideARun);
     }
 
     [Fact]
     public void RunIdColumn_InsideARunScope_CarriesTheRunIdRatherThanTheDefault()
     {
-        // Arrange
         CollectingSink sink = new();
         using SerilogLoggerFactory factory = Factory(sink, LogEventLevel.Information);
         ILogger opener = factory.CreateLogger("Zphil.ReSharperCli.Pipeline.GlobalCallToolFilter");
@@ -139,7 +128,6 @@ public sealed class SerilogConfigurationTests
         // further down the call.
         ILogger downstream = factory.CreateLogger("Zphil.ReSharperCli.Services.JbRunner");
 
-        // Act
         string inside;
         using (RunIdScope.Begin(opener))
         {
@@ -149,7 +137,7 @@ public sealed class SerilogConfigurationTests
 
         downstream.LogInformation("after the scope closed");
 
-        // Assert — the scope wins inside, and the default is back once it closes.
+        // The scope wins inside, and the default is back once it closes.
         inside.ShouldNotBe(RunIdScope.OutsideARun);
         inside.Length.ShouldBe(RunIdScope.OutsideARun.Length);
         sink.Events.Select(RunIdOf).ShouldBe([inside, RunIdScope.OutsideARun]);
@@ -158,14 +146,13 @@ public sealed class SerilogConfigurationTests
     [Fact]
     public void AddSerilogLogging_MakesSerilogTheWholeFactory_WithNoProviderBesideIt()
     {
-        // Arrange — the factory is resolved and never logged through, so the static Log.Logger is untouched.
+        // The factory is resolved and never logged through, so the static Log.Logger is untouched.
         HostApplicationBuilder builder = ServerHostBuilder.Create();
         builder.AddSerilogLogging();
 
-        // Act
         using ServiceProvider services = builder.Services.BuildServiceProvider();
 
-        // Assert — a provider registered beside Serilog's factory would receive nothing, so its presence is a
+        // A provider registered beside Serilog's factory would receive nothing, so its presence is a
         // log that looks configured and never writes a line.
         services.GetRequiredService<ILoggerFactory>().ShouldBeOfType<SerilogLoggerFactory>();
         services.GetServices<ILoggerProvider>().ShouldBeEmpty();
@@ -174,7 +161,7 @@ public sealed class SerilogConfigurationTests
     [Fact]
     public void QuietedCategories_AreTheTwoFrameworksThisServerRidesOn()
     {
-        // Assert — a third framework added to the graph must be a deliberate decision here rather than a
+        // A third framework added to the graph must be a deliberate decision here rather than a
         // surprise in the log, and dropping one of these silently re-floods it.
         SerilogConfiguration.QuietedCategories.ShouldBe(["ModelContextProtocol", "Microsoft.Hosting"]);
     }

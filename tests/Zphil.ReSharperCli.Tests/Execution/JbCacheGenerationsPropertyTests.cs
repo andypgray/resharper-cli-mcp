@@ -74,10 +74,9 @@ public sealed class JbCacheGenerationsPropertyTests
             OwnGeneration().ToArbitrary(),
             testCase =>
             {
-                // Act
                 string? hash = JbCacheGenerations.MatchHash(testCase.DirectoryName, testCase.SolutionName);
 
-                // Assert — verbatim, because the hash is compared against a computed one as a string. A parse
+                // Verbatim, because the hash is compared against a computed one as a string. A parse
                 // that normalised it (dropping a leading zero, say) would read back a value matching nothing.
                 hash.ShouldBe(
                     testCase.Hash,
@@ -93,10 +92,8 @@ public sealed class JbCacheGenerationsPropertyTests
             LongerSolutionGeneration().ToArbitrary(),
             testCase =>
             {
-                // Act
                 string? hash = JbCacheGenerations.MatchHash(testCase.DirectoryName, testCase.ShorterName);
 
-                // Assert
                 hash.ShouldBeNull(
                     $"\"{testCase.DirectoryName}\" is a generation of solution \"{testCase.LongerName}\", so it "
                     + $"is not solution \"{testCase.ShorterName}\"'s to report — and a caller that deletes what "
@@ -124,10 +121,8 @@ public sealed class JbCacheGenerationsPropertyTests
                 if (!string.Equals(testCase.Variant, testCase.SolutionName, JbCacheGenerations.NameComparison))
                     return;
 
-                // Act
                 string? hash = JbCacheGenerations.MatchHash(testCase.DirectoryName, testCase.SolutionName);
 
-                // Assert
                 hash.ShouldBe(
                     testCase.Hash,
                     $"\"{testCase.DirectoryName}\" was composed from \"{testCase.Variant}\", which compares "

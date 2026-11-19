@@ -35,15 +35,13 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_SolutionInWorkingDirectory_ReturnsFormattedIssues()
     {
-        // Arrange
         string sarif = Fixtures.ReadSarif("inspect-sample.json");
         JbStubs.AnswerAsHealthyJb(_processRunner, sarif);
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert — FakeEnvironment sets no MAX_MCP_OUTPUT_TOKENS, so the budget is the 25,000-character default
+        // FakeEnvironment sets no MAX_MCP_OUTPUT_TOKENS, so the budget is the 25,000-character default
         // and this small result renders at Full: the small-batch case is unchanged by the ladder.
         result.ShouldStartWith("Found 3 issue(s)");
         result.ShouldNotContain("--- DETAIL REDUCED ---");
@@ -58,7 +56,6 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [InlineData(nameof(InspectSeverity.Error), "--severity=ERROR")]
     public async Task InspectAsync_NonDefaultSeverity_DrivesTheCliToken(string severityName, string expectedArgument)
     {
-        // Arrange
         List<string>? inspectArguments = null;
         JbStubs.AnswerAsHealthyJb(
             _processRunner,
@@ -67,10 +64,8 @@ public sealed class ResharperToolsInspectTests : IDisposable
         ResharperTools tools = Tools();
         var severity = Enum.Parse<InspectSeverity>(severityName);
 
-        // Act
         await tools.InspectAsync(severity: severity, cancellationToken: Ct);
 
-        // Assert
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldContain(expectedArgument);
     }
@@ -78,7 +73,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_AbsolutePaths_ReachJbRelative()
     {
-        // Arrange — jb's --include matches relative paths only, so an absolute path passed through verbatim
+        // jb's --include matches relative paths only, so an absolute path passed through verbatim
         // would match nothing.
         List<string>? inspectArguments = null;
         JbStubs.AnswerAsHealthyJb(
@@ -87,10 +82,8 @@ public sealed class ResharperToolsInspectTests : IDisposable
             args => inspectArguments = [.. args]);
         ResharperTools tools = Tools();
 
-        // Act
         await tools.InspectAsync([Path.Combine(_environment.CurrentDirectory, "src", "A.cs")], cancellationToken: Ct);
 
-        // Assert
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldContain("--include=src/A.cs");
     }
@@ -98,7 +91,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_EntryJoiningSeveralGlobs_IsSplitIntoSeparatePatterns()
     {
-        // Arrange — several globs joined into one array element. Unsplit, the joined string reaches jb as one
+        // Several globs joined into one array element. Unsplit, the joined string reaches jb as one
         // pattern that matches nothing, so the scan never looks at the files asked for.
         List<string>? inspectArguments = null;
         JbStubs.AnswerAsHealthyJb(
@@ -107,10 +100,9 @@ public sealed class ResharperToolsInspectTests : IDisposable
             args => inspectArguments = [.. args]);
         ResharperTools tools = Tools();
 
-        // Act
         await tools.InspectAsync(["src/**/*.cs,tests/**/*.cs"], cancellationToken: Ct);
 
-        // Assert — jb's own separator is ";", so the two patterns arrive as two.
+        // jb's own separator is ";", so the two patterns arrive as two.
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldContain("--include=src/**/*.cs;tests/**/*.cs");
     }
@@ -118,17 +110,16 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_UnreadableSettings_SaysNothingAboutIt()
     {
-        // Arrange — the blast radii differ. jb reads that file itself (the adjacent .DotSettings is a layer it
+        // The blast radii differ. jb reads that file itself (the adjacent .DotSettings is a layer it
         // mounts on its own) and its parser accepts it, so inspection severities are unaffected; only this
         // server's own profile lookup failed. Warning here would report a consequence that does not exist.
         DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert — "WARNING" alone would match the severity label on an issue line, so this asserts on the
+        // "WARNING" alone would match the severity label on an issue line, so this asserts on the
         // banner's own wording.
         result.ShouldNotContain("could not read ReSharper settings");
         result.ShouldStartWith("Found 3 issue(s)");
@@ -137,7 +128,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_JbSettingsPathNamesAMissingFile_LeadsWithAWarning()
     {
-        // Arrange — this one does reach inspect: the file the variable names reaches jb neither by flag
+        // This one does reach inspect: the file the variable names reaches jb neither by flag
         // nor by its own discovery, so the severities it was supposed to carry are absent. On an empty
         // result especially, a bare "No issues found." would read as a clean bill of health for a scan
         // that ran unconfigured.
@@ -146,10 +137,8 @@ public sealed class ResharperToolsInspectTests : IDisposable
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert
         result.ShouldBe(
             $"WARNING: JB_SETTINGS_PATH is set to \"{missing}\" but no such file exists, so the ReSharper "
             + "settings it names were not applied to this run.\n\n"
@@ -159,7 +148,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_SolutionAndProjectLayersDisagree_LeavesSettingsDiscoveryToJb()
     {
-        // Arrange — a tree where the project layer narrows a rule the solution layer reports: on a direct
+        // A tree where the project layer narrows a rule the solution layer reports: on a direct
         // jb run ProjectShared outranks SolutionShared, so the project's DO_NOT_SHOW wins. Passing the
         // solution file as --settings would re-mount it as a Custom layer above the project layer and
         // resurrect every finding the project scoped away.
@@ -173,10 +162,9 @@ public sealed class ResharperToolsInspectTests : IDisposable
             args => inspectArguments = [.. args]);
         ResharperTools tools = Tools();
 
-        // Act
         await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert — no --settings: the pin that the project layer is left able to win.
+        // No --settings: the pin that the project layer is left able to win.
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldNotContain(argument => argument.StartsWith("--settings", StringComparison.Ordinal));
     }
@@ -184,16 +172,14 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_AFilesEntryThatNamesNoFile_NamesItAndStillReturns()
     {
-        // Arrange — inspect is read-only, and a files scope buys no time, so failing the call would charge a
+        // Inspect is read-only, and a files scope buys no time, so failing the call would charge a
         // full second run for what a note gives away free. Without the note the result is bare, and the scan
         // silently covers less than asked.
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(["src/Typo.cs"], cancellationToken: Ct);
 
-        // Assert
         result.ShouldStartWith("NOTE: 1 of the 1 files entry(s) named no file under the solution root");
         result.ShouldContain("\"src/Typo.cs\"");
         result.ShouldEndWith("No issues found.");
@@ -202,7 +188,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_APartialScope_ReportsTheFindingsAndTheEntryThatMatchedNothing()
     {
-        // Arrange — the case jb reports on in no release: one entry matches, jb exits 0 with its findings,
+        // The case jb reports on in no release: one entry matches, jb exits 0 with its findings,
         // and nothing anywhere mentions the other. The all-miss case fails loudly on a current jb; this one
         // never has.
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
@@ -213,10 +199,9 @@ public sealed class ResharperToolsInspectTests : IDisposable
             args => inspectArguments = [.. args]);
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(["src/A.cs", "src/Typo.cs"], cancellationToken: Ct);
 
-        // Assert — both entries still reach jb, which is the one that can judge them, and the findings come
+        // Both entries still reach jb, which is the one that can judge them, and the findings come
         // back under a note naming only the entry this server could rule out.
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldContain("--include=src/A.cs;src/Typo.cs");
@@ -228,18 +213,16 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_AScopeThatAllResolves_IsByteIdenticalToTheRunWithoutTheNote()
     {
-        // Arrange — the default-path pin. The scope note may not move a byte of what a well-formed scoped
+        // The default-path pin. The scope note may not move a byte of what a well-formed scoped
         // call already gets, which is what makes it free to add.
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string scoped = await tools.InspectAsync(["src/A.cs"], cancellationToken: Ct);
         string wildcard = await tools.InspectAsync(["src/**/*.cs"], cancellationToken: Ct);
         string unscoped = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert
         scoped.ShouldBe(unscoped);
         wildcard.ShouldBe(unscoped);
     }
@@ -247,7 +230,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_AMissingScopeEntryAndCompilationErrors_ReadsScopeBeforeResults()
     {
-        // Arrange — the preamble block reads before-the-run, then the run's scope, then how to read the
+        // The preamble block reads before-the-run, then the run's scope, then how to read the
         // results. A scope entry that was never inspected is a fact about the run, so it comes above a note
         // about what came back.
         string cacheHome = _environment.CreateTempDirectory();
@@ -255,27 +238,24 @@ public sealed class ResharperToolsInspectTests : IDisposable
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-phantom-errors.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(["src/Typo.cs"], cancellationToken: Ct);
 
-        // Assert
         result.ShouldContainInOrder("files entry(s) named no file", "are compilation errors");
     }
 
     [Fact]
     public async Task InspectAsync_ResultCarriesCompilationErrors_LeadsWithTheStaleCacheNote()
     {
-        // Arrange — phantom compilation errors reaching a real tool result: the note has to be joined onto the
+        // Phantom compilation errors reaching a real tool result: the note has to be joined onto the
         // banner inside the tool method, or it exists and nobody ever sees it.
         string cacheHome = _environment.CreateTempDirectory();
         _environment.SetVariable("JB_CACHE_HOME", cacheHome);
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-phantom-errors.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert — the discriminator, the cures, the version the locator resolved, and the resolved cache home
+        // The discriminator, the cures, the version the locator resolved, and the resolved cache home
         // the caller could not derive.
         result.ShouldStartWith("NOTE: 2 of these issue(s) are compilation errors (`.CSharpErrors`).");
         result.ShouldContain("Build the solution first");
@@ -288,7 +268,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_CompilationErrorsAndASqueezedBudget_KeepsTheNoteDownToMinimal()
     {
-        // Arrange — the case the note exists for is a wall of phantom errors, which is the result too big to
+        // The case the note exists for is a wall of phantom errors, which is the result too big to
         // render in full. Charging the note to the budget before rendering is what makes it survive
         // every reduction step instead of vanishing at the level that fires.
         _environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "300"); // 750 characters
@@ -297,10 +277,9 @@ public sealed class ResharperToolsInspectTests : IDisposable
         JbStubs.AnswerAsHealthyJb(_processRunner, ManyIssuesSarif(200));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert — reduced all the way to the one-liner with the note whole, both ends of it. At a budget this
+        // Reduced all the way to the one-liner with the note whole, both ends of it. At a budget this
         // small ResponseTruncator's MinimumBodyChars floor engages and the pair can run a few characters over
         // the cap; that is the backstop's business, and it cuts from the tail, so the note is the last thing
         // that could ever be lost.
@@ -315,16 +294,14 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_NoReportAsked_WritesNothingAndReturnsWhatItAlwaysDid()
     {
-        // Arrange — the default. Nothing about a response without the parameter may change, which is what
+        // The default. Nothing about a response without the parameter may change, which is what
         // makes the report free for every caller that does not want one.
         string reportRoot = _environment.CreateTempDirectory();
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools(reportRoot);
 
-        // Act
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // Assert
         result.ShouldStartWith("Found 3 issue(s)");
         result.ShouldNotContain("FULL REPORT");
         Directory.Exists(Path.Combine(reportRoot, InspectReportWriter.ReportsDirectoryName)).ShouldBeFalse();
@@ -360,16 +337,15 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_ReportMarkdownAndNothingFound_StillWritesTheFile()
     {
-        // Arrange — "a report was asked for, so the response names a file that exists" is a contract a caller
+        // "a report was asked for, so the response names a file that exists" is a contract a caller
         // can script against; one that sometimes yields no file is not.
         string reportRoot = _environment.CreateTempDirectory();
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
         ResharperTools tools = Tools(reportRoot);
 
-        // Act
         string result = await tools.InspectAsync(report: InspectReport.Markdown, cancellationToken: Ct);
 
-        // Assert — the file is named without claiming the response was reduced to fit a budget, since there
+        // The file is named without claiming the response was reduced to fit a budget, since there
         // is no listing for it to hold more of. What it carries is the provenance header: a dated clean bill
         // of health for this solution at this severity over this scope.
         result.ShouldStartWith("FULL REPORT: no issues found; the run and its scope were written to");
@@ -382,7 +358,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_ReportMarkdownAndASqueezedBudget_KeepsTheNoteAndHoldsWhatTheResponseDropped()
     {
-        // Arrange — the case the parameter exists for. The response is reduced to the one-liner while the
+        // The case the parameter exists for. The response is reduced to the one-liner while the
         // file keeps every finding, and the note naming that file has to survive the whole ladder or it
         // vanishes when it matters.
         _environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "300"); // 750 characters
@@ -390,10 +366,9 @@ public sealed class ResharperToolsInspectTests : IDisposable
         JbStubs.AnswerAsHealthyJb(_processRunner, ManyIssuesSarif(200));
         ResharperTools tools = Tools(reportRoot);
 
-        // Act
         string result = await tools.InspectAsync(report: InspectReport.Markdown, cancellationToken: Ct);
 
-        // Assert — this SARIF also trips the compilation-error note, so both preambles are present and the
+        // This SARIF also trips the compilation-error note, so both preambles are present and the
         // report note is the last of them, sitting immediately above the listing it refers to.
         result.ShouldStartWith("NOTE: 1 of these issue(s) are compilation errors");
         result.ShouldContain("FULL REPORT: all 201 issue(s)");
@@ -412,15 +387,14 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_DetailLowOnAResultThatFitsAtFull_ReturnsTheRollupAndSaysItWasAskedFor()
     {
-        // Arrange — 3 issues render at Full well inside the default 25,000-character budget, so nothing
+        // 3 issues render at Full well inside the default 25,000-character budget, so nothing
         // about this response is the budget's doing.
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(detail: InspectDetail.Low, cancellationToken: Ct);
 
-        // Assert — the rollup, under a note that does not blame a limit nothing came near, and without the
+        // The rollup, under a note that does not blame a limit nothing came near, and without the
         // remedy that would tell a caller to do what it just did.
         result.ShouldContain("By rule (");
         result.ShouldContain("By file (");
@@ -432,16 +406,15 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_DetailLowAndABudgetTooSmallForIt_StepsBelowTheCapAndNamesTheLimit()
     {
-        // Arrange — a cap is not a floor. 201 issues do not roll up inside 750 characters, so the ladder
+        // A cap is not a floor. 201 issues do not roll up inside 750 characters, so the ladder
         // keeps stepping and the note has to stop claiming the level was the caller's choice.
         _environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "300"); // 750 characters
         JbStubs.AnswerAsHealthyJb(_processRunner, ManyIssuesSarif(200));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(detail: InspectDetail.Low, cancellationToken: Ct);
 
-        // Assert — below the cap the budget decided, so both the limit and the narrowing remedy come back.
+        // Below the cap the budget decided, so both the limit and the narrowing remedy come back.
         result.ShouldContain("Output exceeded the");
         result.ShouldContain("Reduced to Minimal");
         result.ShouldContain(IssueMarkdownFormatter.NarrowingHint);
@@ -450,16 +423,14 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_DetailFull_IsByteIdenticalToTheCallThatPassesNoDetail()
     {
-        // Arrange — the default-path pin. The detail parameter may not move a byte of what a caller that omits
+        // The default-path pin. The detail parameter may not move a byte of what a caller that omits
         // it gets, which is what makes it free to add.
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string withoutDetail = await tools.InspectAsync(cancellationToken: Ct);
         string withFull = await tools.InspectAsync(detail: InspectDetail.Full, cancellationToken: Ct);
 
-        // Assert
         withFull.ShouldBe(withoutDetail);
         withFull.ShouldNotContain("--- DETAIL REDUCED ---");
     }
@@ -467,7 +438,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_EveryDetailValue_SettlesAtTheLevelItNames()
     {
-        // Arrange — a 3-issue result fits at every level, so where a response lands is the parameter's
+        // A 3-issue result fits at every level, so where a response lands is the parameter's
         // doing alone. The note is asserted against the enum member's own name, which is also what pins
         // the tool-facing enum and the formatting ladder to the same spellings. Full is the no-cap
         // default and comes back verbatim with nothing to announce, which DetailFull_IsByteIdentical pins.
@@ -476,7 +447,6 @@ public sealed class ResharperToolsInspectTests : IDisposable
         IEnumerable<InspectDetail> cappingDetails = Enum.GetValues<InspectDetail>()
             .Where(detail => detail != InspectDetail.Full);
 
-        // Act / Assert
         foreach (InspectDetail detail in cappingDetails)
         {
             string result = await tools.InspectAsync(detail: detail, cancellationToken: Ct);
@@ -488,18 +458,17 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_DetailMinimalAndReportMarkdown_AnswersInOneLineAndFilesEveryFinding()
     {
-        // Arrange — the composition the pair exists for, and the survey-a-legacy-solution case in one
+        // The composition the pair exists for, and the survey-a-legacy-solution case in one
         // call: a cheap verdict in the response while every finding stays reachable in the file. Neither
         // parameter delivers it alone.
         string reportRoot = _environment.CreateTempDirectory();
         JbStubs.AnswerAsHealthyJb(_processRunner, ManyIssuesSarif(200));
         ResharperTools tools = Tools(reportRoot);
 
-        // Act
         string result = await tools.InspectAsync(
             report: InspectReport.Markdown, detail: InspectDetail.Minimal, cancellationToken: Ct);
 
-        // Assert — the one-liner, at a level the response says was asked for rather than forced.
+        // The one-liner, at a level the response says was asked for rather than forced.
         result.ShouldContain("Rendered at the requested detail level Minimal");
         result.ShouldContain("Found 201 issue(s) across 201 file(s).");
         result.ShouldNotContain("File199.cs");
@@ -516,33 +485,29 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_DetailMinimalAndNothingFound_ReturnsOnlyTheOneLine()
     {
-        // Arrange — a zero-issue run at a capped level. The formatter answers "No issues found." at every
+        // A zero-issue run at a capped level. The formatter answers "No issues found." at every
         // level, so passing detail reduces nothing, and a note here would describe a collapse of a listing that
         // never existed and offer a report file for findings there are none of.
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.InspectAsync(detail: InspectDetail.Minimal, cancellationToken: Ct);
 
-        // Assert
         result.ShouldBe("No issues found.");
     }
 
     [Fact]
     public async Task InspectAsync_DetailMinimalReportAndNothingFound_NamesTheFileAndNothingElse()
     {
-        // Arrange — the same run with a report asked for. The file is still written and still named; what
+        // The same run with a report asked for. The file is still written and still named; what
         // goes is the claim that the listing below was rendered to fit a budget.
         string reportRoot = _environment.CreateTempDirectory();
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
         ResharperTools tools = Tools(reportRoot);
 
-        // Act
         string result = await tools.InspectAsync(
             report: InspectReport.Markdown, detail: InspectDetail.Minimal, cancellationToken: Ct);
 
-        // Assert
         result.ShouldStartWith("FULL REPORT: no issues found; the run and its scope were written to");
         result.ShouldEndWith("No issues found.");
         result.ShouldNotContain("--- DETAIL REDUCED ---");
@@ -552,48 +517,43 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_DetailValueThatIsNoMember_FailsBeforeSpendingAJbRun()
     {
-        // Arrange — unreachable through the binder, which rejects anything not a member by name. It is
+        // Unreachable through the binder, which rejects anything not a member by name. It is
         // reachable by a member added to InspectDetail and not to the mapping, and the reason the two enums
         // are mapped by hand is that such a gap must not silently resolve to a plausible-looking level.
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools();
 
-        // Act
         await Should.ThrowAsync<ArgumentOutOfRangeException>(() => tools.InspectAsync(detail: (InspectDetail)99, cancellationToken: Ct));
 
-        // Assert — and it fails ahead of the analysis, so a bad argument never costs the minutes a run does.
+        // And it fails ahead of the analysis, so a bad argument never costs the minutes a run does.
         await _processRunner.DidNotReceive().AnyRunWith(args => args != null && JbStubs.IsRunOf(args, "inspectcode"));
     }
 
     [Fact]
     public async Task InspectAsync_SolutionPathThatDoesNotExist_StillFails()
     {
-        // Arrange — the relaxation is the reset's alone. An analysis tool handed a path with no file on it
+        // The relaxation is the reset's alone. An analysis tool handed a path with no file on it
         // has nothing to analyse, and letting it through would trade a clear error for a jb failure.
         using FakeEnvironment environment = new();
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = ToolHarness.Build(_processRunner, environment);
         string missing = environment.CreateSolutionPath("Gone.sln");
 
-        // Act
         var exception = await Should.ThrowAsync<UserErrorException>(() => tools.InspectAsync(solutionPath: missing, cancellationToken: Ct));
 
-        // Assert
         exception.Message.ShouldBe($"Specified solution path \"{missing}\" does not exist.");
     }
 
     [Fact]
     public async Task InspectAsync_NoSolutionInWorkingDirectory_ThrowsUserErrorMentioningJbSolutionPath()
     {
-        // Arrange — the working directory is an empty temp dir, so discovery finds no solution.
+        // The working directory is an empty temp dir, so discovery finds no solution.
         using FakeEnvironment environment = new();
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = ToolHarness.Build(_processRunner, environment);
 
-        // Act
         var exception = await Should.ThrowAsync<UserErrorException>(() => tools.InspectAsync(cancellationToken: Ct));
 
-        // Assert
         exception.Message.ShouldContain("JB_SOLUTION_PATH");
     }
 

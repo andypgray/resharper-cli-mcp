@@ -32,8 +32,6 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_NoIssues_ReturnsTheSameLiteralAtEveryLevel()
     {
-        // Act / Assert — a loop over the enum rather than rows, so a level added later is covered without an
-        // edit.
         DetailLevels.RenderEach(level => IssueMarkdownFormatter.Format([], level))
             .Where(rendering => rendering.Value != "No issues found.")
             .ShouldBeEmpty();
@@ -42,10 +40,9 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_ThreeIssuesAcrossTwoFiles_ProducesExactMarkdown()
     {
-        // Act
         string result = IssueMarkdownFormatter.Format(ThreeIssuesAcrossTwoFiles(), DetailLevel.Full);
 
-        // Assert — a scoped scan that fits is returned at Full, so Full must not move by a character. The
+        // A scoped scan that fits is returned at Full, so Full must not move by a character. The
         // header counts issues and distinct files.
         const string expected =
             "Found 3 issue(s) across 2 file(s):\n" +
@@ -62,7 +59,6 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_IssuesInterleavedByFile_GroupsUnderFirstSeenFileOrder()
     {
-        // Arrange
         List<InspectIssue> issues =
         [
             new("B.cs", 1, null, "WARNING", "R1", "m1"),
@@ -70,10 +66,9 @@ public sealed class IssueMarkdownFormatterTests
             new("B.cs", 3, null, "WARNING", "R3", "m3")
         ];
 
-        // Act
         string result = IssueMarkdownFormatter.Format(issues, DetailLevel.Full);
 
-        // Assert — B.cs is seen first but sorts last, so a listing ordered by name rather than first sight
+        // B.cs is seen first but sorts last, so a listing ordered by name rather than first sight
         // reds here. Both B.cs issues are collected before the A.cs heading begins.
         result.ShouldContainInOrder("### B.cs", "`R3`", "### A.cs");
     }
@@ -81,7 +76,7 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_EveryLevel_IsLineFeedOnlyAndAscii()
     {
-        // Act / Assert — StringBuilder.AppendLine would emit \r\n here on Windows; every level joins with \n.
+        // StringBuilder.AppendLine would emit \r\n here on Windows; every level joins with \n.
         IReadOnlyDictionary<DetailLevel, string> renderings =
             DetailLevels.RenderEach(level => IssueMarkdownFormatter.Format(Mixed(), level));
         renderings.Where(rendering => rendering.Value.Contains("\r\n")).ShouldBeEmpty();
@@ -91,7 +86,7 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_EveryLevel_StartsWithTheSameFoundHeader()
     {
-        // Act / Assert — the header is invariant at every level (Minimal swaps the ':' for a '.'), so a
+        // The header is invariant at every level (Minimal swaps the ':' for a '.'), so a
         // caller can anchor on it without knowing which level fired.
         DetailLevels.RenderEach(level => IssueMarkdownFormatter.Format(Mixed(), level))
             .Where(rendering => !rendering.Value.StartsWith("Found 11 issue(s) across 3 file(s)", StringComparison.Ordinal))
@@ -101,10 +96,8 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_Full_ListsEveryIssueOnItsOwnLine()
     {
-        // Act
         string result = IssueMarkdownFormatter.Format(Mixed(), DetailLevel.Full);
 
-        // Assert
         result.ShouldBe(
             "Found 11 issue(s) across 3 file(s):\n"
             + "\n"
@@ -129,10 +122,9 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_High_CollapsesRepeatedRulesWithinAFileToOneLine()
     {
-        // Act
         string result = IssueMarkdownFormatter.Format(Mixed(), DetailLevel.High);
 
-        // Assert — a run and a stray line compress to "13-15, 20"; the group's messages differ so the child
+        // A run and a stray line compress to "13-15, 20"; the group's messages differ so the child
         // is an example, while RedundantUsingDirective's three identical messages render bare (lossless);
         // the two issues sharing line 5 dedupe in the range list while x2 keeps the true count.
         result.ShouldBe(
@@ -166,10 +158,9 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_Medium_MoreFilesThanTheCap_ListsTheMostAffectedInFirstSeenOrder()
     {
-        // Act
         string result = IssueMarkdownFormatter.Format(NineFiles(), DetailLevel.Medium);
 
-        // Assert — F9 is seen last but is the most affected, so it survives the top-8 selection and still
+        // F9 is seen last but is the most affected, so it survives the top-8 selection and still
         // renders last; F8, a singleton beyond the cap, is collapsed to the trailing count.
         result.ShouldBe(
             "Found 10 issue(s) across 9 file(s):\n"
@@ -205,10 +196,9 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_Low_ReplacesTheListingWithRuleAndFileRollups()
     {
-        // Act
         string result = IssueMarkdownFormatter.Format(Mixed(), DetailLevel.Low);
 
-        // Assert — rules rank by count alone (never severity first), ties break on rule id; files rank by
+        // Rules rank by count alone (never severity first), ties break on rule id; files rank by
         // count with first-seen keeping the two 3-issue files in source order.
         result.ShouldBe(
             "Found 11 issue(s) across 3 file(s):\n"
@@ -229,10 +219,8 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_Minimal_IsSingleLineOfTotalsSeveritiesAndTopRules()
     {
-        // Act
         string result = IssueMarkdownFormatter.Format(Mixed(), DetailLevel.Minimal);
 
-        // Assert
         result.ShouldBe(
             "Found 11 issue(s) across 3 file(s). 1 ERROR, 9 WARNING, 1 SUGGESTION. "
             + "Top rules: `NotAccessedPositionalProperty.Global` x4, `RedundantUsingDirective` x3, "
@@ -242,10 +230,9 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_High_NoRuleRepeatsWithinAFile_IsByteIdenticalToFull()
     {
-        // Arrange
         List<InspectIssue> issues = ThreeIssuesAcrossTwoFiles();
 
-        // Act / Assert — nothing to collapse, so High costs nothing and ProgressiveRenderer skips it.
+        // Nothing to collapse, so High costs nothing and ProgressiveRenderer skips it.
         IssueMarkdownFormatter.Format(issues, DetailLevel.High)
             .ShouldBe(IssueMarkdownFormatter.Format(issues, DetailLevel.Full));
     }
@@ -253,32 +240,28 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void Format_LowerLevelsAreMonotonicallySmaller()
     {
-        // Arrange
         IReadOnlyList<InspectIssue> issues = SolutionWideRepetition();
 
-        // Act
         List<int> lengths = Enum.GetValues<DetailLevel>()
             .Select(level => IssueMarkdownFormatter.Format(issues, level).Length)
             .ToList();
 
-        // Assert — a level that accidentally grows would make ProgressiveRenderer's walk pointless.
+        // A level that accidentally grows would make ProgressiveRenderer's walk pointless.
         lengths.ShouldBe(lengths.OrderByDescending(length => length).ToList());
     }
 
     [Fact]
     public void Render_SolutionWideRepetition_SelectsHighUnderTheDefaultBudget()
     {
-        // Arrange — the solution-wide shape against the default 25,000-character budget.
         IReadOnlyList<InspectIssue> issues = SolutionWideRepetition();
         const int maxChars = 25_000;
         string full = IssueMarkdownFormatter.Format(issues, DetailLevel.Full);
 
-        // Act
         string result = ProgressiveRenderer.Render(
             issues, IssueMarkdownFormatter.Format, maxChars,
             level => IssueMarkdownFormatter.DescribeReduction(level, 12, false, false)).Text;
 
-        // Assert — this pins the size arithmetic: if a format change pushes High past the budget, this
+        // This pins the size arithmetic: if a format change pushes High past the budget, this
         // fails loudly instead of silently degrading every solution-wide run to Medium.
         full.Length.ShouldBeGreaterThan(maxChars); // precondition: Full did not fit
         result.Length.ShouldBeLessThanOrEqualTo(maxChars); // note included, so the budget holds
@@ -297,23 +280,19 @@ public sealed class IssueMarkdownFormatterTests
     [InlineData("1,2,4,5,6,9", "1-2, 4-6, 9")]
     public void FormatLineRanges_CollapsesRunsAndSortsAscending(string input, string expected)
     {
-        // Arrange
         IEnumerable<int> lines = input.Split(',').Select(int.Parse);
 
-        // Act / Assert
         IssueMarkdownFormatter.FormatLineRanges(lines).ShouldBe(expected);
     }
 
     [Fact]
     public void FormatLineRanges_MoreRangesThanTheCap_ListsTwelveThenCountsTheRest()
     {
-        // Arrange — 30 alternating lines never collapse, so each is its own range.
+        // 30 alternating lines never collapse, so each is its own range.
         List<int> lines = Enumerable.Range(0, 30).Select(i => 1 + i * 2).ToList();
 
-        // Act
         string result = IssueMarkdownFormatter.FormatLineRanges(lines);
 
-        // Assert
         result.ShouldBe("1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23 (+18 more)");
     }
 
@@ -323,13 +302,11 @@ public sealed class IssueMarkdownFormatterTests
     [InlineData(nameof(DetailLevel.Minimal))]
     public void DescribeReduction_LevelsThatDropContent_CarryBothRemediesWithTheReportLast(string levelName)
     {
-        // Arrange
         var level = Enum.Parse<DetailLevel>(levelName);
 
-        // Act
         string description = IssueMarkdownFormatter.DescribeReduction(level, 12, false, false);
 
-        // Assert — narrowing is "ask for less", the report is "get all of it out of band", and the second is
+        // Narrowing is "ask for less", the report is "get all of it out of band", and the second is
         // the better answer for a caller reading this note because it wanted the detail.
         description.ShouldContain(IssueMarkdownFormatter.NarrowingHint);
         description.ShouldEndWith(IssueMarkdownFormatter.FullReportHint);
@@ -338,10 +315,9 @@ public sealed class IssueMarkdownFormatterTests
     [Fact]
     public void DescribeReduction_High_OmitsTheNarrowingHintButOffersTheReport()
     {
-        // Act
         string description = IssueMarkdownFormatter.DescribeReduction(DetailLevel.High, 12, false, false);
 
-        // Assert — High is the level a solution-wide run usually lands on, and re-running scoped is a whole
+        // High is the level a solution-wide run usually lands on, and re-running scoped is a whole
         // solution's analysis again, so telling the agent to do that here would be noise. A report is the
         // opposite trade: it recovers the messages High collapsed, for no extra jb work.
         description.ShouldNotContain("Narrow the scan");
@@ -353,11 +329,10 @@ public sealed class IssueMarkdownFormatterTests
     [MemberData(nameof(ReducibleLevels))]
     public void DescribeReduction_AReportAlreadyWritten_OffersNoReportAtAnyLevel(string levelName)
     {
-        // Arrange — InspectReportNote has already named the file in the banner. Telling a caller to do what
+        // InspectReportNote has already named the file in the banner. Telling a caller to do what
         // it just did is worse than saying nothing.
         var level = Enum.Parse<DetailLevel>(levelName);
 
-        // Act / Assert
         IssueMarkdownFormatter.DescribeReduction(level, 12, true, false)
             .ShouldNotContain(IssueMarkdownFormatter.FullReportHint);
     }
@@ -368,15 +343,13 @@ public sealed class IssueMarkdownFormatterTests
     [InlineData(nameof(DetailLevel.Minimal))]
     public void DescribeReduction_TheLevelTheCallerAskedFor_DropsNarrowingAndKeepsTheReportOffer(string levelName)
     {
-        // Arrange — the same principle the report flag settled, in the other direction: a caller that
+        // The same principle the report flag settled, in the other direction: a caller that
         // passed detail has already asked for less, so "ask for less" is the one remedy that cannot help
         // it. A report is the opposite trade and still can.
         var level = Enum.Parse<DetailLevel>(levelName);
 
-        // Act
         string description = IssueMarkdownFormatter.DescribeReduction(level, 12, false, true);
 
-        // Assert
         description.ShouldNotContain(IssueMarkdownFormatter.NarrowingHint);
         description.ShouldEndWith(IssueMarkdownFormatter.FullReportHint);
     }

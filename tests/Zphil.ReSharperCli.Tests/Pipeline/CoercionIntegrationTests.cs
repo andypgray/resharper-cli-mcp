@@ -40,14 +40,12 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public void ListTools_FilesParameter_AdvertisesArrayOfStringsRequiredByCleanupAndNotByInspect()
     {
-        // Arrange
         McpClientTool cleanup = advertised.Tools.ShouldAdvertise("resharper_cleanup");
         McpClientTool inspect = advertised.Tools.ShouldAdvertise("resharper_inspect");
 
-        // Act
         JsonElement files = cleanup.PropertySchema("files");
 
-        // Assert — the schema-erasure guard: StringArrayCoercerFactory would collapse this to {} without
+        // The schema-erasure guard: StringArrayCoercerFactory would collapse this to {} without
         // the re-injection step. type/items must survive, and files must stay schema-required on cleanup
         // while inspect's stays optional.
         files.GetProperty("type").GetString().ShouldBe("array");
@@ -60,13 +58,11 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [MemberData(nameof(InspectEnumParameters))]
     public void ListTools_InspectEnumParameter_AdvertisesStringWithItsValues(string parameter, string[] values)
     {
-        // Arrange
         McpClientTool inspect = advertised.Tools.ShouldAdvertise("resharper_inspect");
 
-        // Act
         JsonElement schema = inspect.PropertySchema(parameter);
 
-        // Assert — EnumValidationConverterFactory erases the enum's shape; re-injection restores both the
+        // EnumValidationConverterFactory erases the enum's shape; re-injection restores both the
         // string type and the value list, so the allowed values travel in the schema itself. This is the
         // guard that lets the description prose stay free of the enum names.
         schema.GetProperty("type").GetString().ShouldBe("string");
@@ -76,17 +72,15 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public void ListTools_ScalarStringParameters_AdvertiseStringType()
     {
-        // Arrange — this project's exporter erases every string?/string parameter to a bare {} under
+        // This project's exporter erases every string?/string parameter to a bare {} under
         // StringCoercerFactory, so the scalar-string reinjection is what puts the type back. Assert that a
         // representative one on each tool advertises a plain "string" (not {}, and not a ["string","null"] union).
         McpClientTool inspect = advertised.Tools.ShouldAdvertise("resharper_inspect");
         McpClientTool cleanup = advertised.Tools.ShouldAdvertise("resharper_cleanup");
 
-        // Act — inspect.solutionPath (nullable, no default) and cleanup.profile (a real default).
         JsonElement solutionPath = inspect.PropertySchema("solutionPath");
         JsonElement profile = cleanup.PropertySchema("profile");
 
-        // Assert
         solutionPath.GetProperty("type").GetString().ShouldBe("string");
         profile.GetProperty("type").GetString().ShouldBe("string");
     }
@@ -94,20 +88,18 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public async Task CallTool_CleanupFilesAsBareString_CoercesToSingleFile()
     {
-        // Arrange — a bare string where files : string[] is advertised. Must be single-coerced.
+        // A bare string where files : string[] is advertised. Must be single-coerced.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         harness.Environment.PlantSolution("App.sln");
         SolutionFiles.Plant(harness.Environment.CurrentDirectory, "src/A.cs");
         List<string>? cleanupArguments = null;
         JbStubs.AnswerAsHealthyJb(harness.ProcessRunner, onRun: arguments => cleanupArguments = [.. arguments]);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_cleanup",
             new Dictionary<string, object?> { ["files"] = "src/A.cs" },
             cancellationToken: Ct);
 
-        // Assert — succeeds, and the single file reached jb's --include.
         result.ShouldHaveSucceeded();
         cleanupArguments.ShouldNotBeNull();
         cleanupArguments.ShouldContain("--include=src/A.cs");
@@ -116,7 +108,7 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public async Task CallTool_CleanupFilesAsStringifiedJsonArray_CoercesToBothFiles()
     {
-        // Arrange — the dominant malformed shape: a JSON array encoded as a string.
+        // The dominant malformed shape: a JSON array encoded as a string.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         harness.Environment.PlantSolution("App.sln");
         SolutionFiles.Plant(harness.Environment.CurrentDirectory, "src/A.cs");
@@ -124,13 +116,11 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
         List<string>? cleanupArguments = null;
         JbStubs.AnswerAsHealthyJb(harness.ProcessRunner, onRun: arguments => cleanupArguments = [.. arguments]);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_cleanup",
             new Dictionary<string, object?> { ["files"] = """["src/A.cs","src/B.cs"]""" },
             cancellationToken: Ct);
 
-        // Assert — both files reached jb.
         result.ShouldHaveSucceeded();
         cleanupArguments.ShouldNotBeNull();
         cleanupArguments.ShouldContain("--include=src/A.cs;src/B.cs");
@@ -139,7 +129,7 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public async Task CallTool_InspectSolutionPathAsSingleElementArray_UnwrapsToScalar()
     {
-        // Arrange — a single-element array where solutionPath : string? is advertised. Must be unwrapped. The
+        // A single-element array where solutionPath : string? is advertised. Must be unwrapped. The
         // solution sits outside the working directory, so discovery cannot find it if the argument is dropped.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         string expectedSolution = harness.Environment.CreateCheckout("App.sln");
@@ -149,13 +139,11 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
             Fixtures.ReadSarif("inspect-sample.json"),
             arguments => inspectArguments = [.. arguments]);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_inspect",
             new Dictionary<string, object?> { ["solutionPath"] = new[] { expectedSolution } },
             cancellationToken: Ct);
 
-        // Assert — the unwrapped scalar resolved to the solution and reached jb.
         result.ShouldHaveSucceeded();
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldContain(expectedSolution);
@@ -172,18 +160,17 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
         string invalidValue,
         string validValues)
     {
-        // Arrange — the coercer throws inside the SDK argument binder, which wraps it in JsonException(s).
+        // The coercer throws inside the SDK argument binder, which wraps it in JsonException(s).
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         harness.Environment.PlantSolution("App.sln");
         JbStubs.AnswerAsHealthyJb(harness.ProcessRunner);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_inspect",
             new Dictionary<string, object?> { [parameter] = invalidValue },
             cancellationToken: Ct);
 
-        // Assert — the friendly valid-values message surfaced, and FindUserError kept it out of the log.
+        // The friendly valid-values message surfaced, and FindUserError kept it out of the log.
         string text = result.ShouldHaveFailed();
         text.ShouldContain(invalidValue);
         text.ShouldContain($"Valid values: {validValues}");
@@ -195,18 +182,17 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [InlineData("Files")]
     public async Task CallTool_KeyThatBindsNothing_ReturnsGuardErrorAndLogsNothing(string key)
     {
-        // Arrange — "file" is the classic typo of "files", and "Files" its wrong-case twin. The SDK binds each
+        // "file" is the classic typo of "files", and "Files" its wrong-case twin. The SDK binds each
         // argument by its parameter's exact name, so either would reach cleanup as no files at all and fail
         // inside the binder, where the filter can only log it as unexpected.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_cleanup",
             new Dictionary<string, object?> { [key] = "src/A.cs" },
             cancellationToken: Ct);
 
-        // Assert — the guard names the key and the spelling that binds, ahead of the binder, and logs nothing.
+        // The guard names the key and the spelling that binds, ahead of the binder, and logs nothing.
         result.ShouldHaveFailed().ShouldBe($"Unknown parameter \"{key}\" on \"resharper_cleanup\". Valid: files, profile, solutionPath.");
         harness.Logs.Warnings.ShouldBeEmpty();
     }
@@ -215,18 +201,16 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [MemberData(nameof(CleanupKeysWithoutFiles))]
     public async Task CallTool_RequiredKeyOmitted_ReturnsGuardErrorAndLogsNothing(string[]? keys)
     {
-        // Arrange — every key is valid, so only the schema's required list catches the call before the binder,
+        // Every key is valid, so only the schema's required list catches the call before the binder,
         // which would fail it with an ArgumentException the filter can only log as unexpected.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         Dictionary<string, object?>? arguments = keys?.ToDictionary(key => key, object? (_) => "x");
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_cleanup",
             arguments,
             cancellationToken: Ct);
 
-        // Assert
         result.ShouldHaveFailed().ShouldBe("Missing required parameter \"files\" on \"resharper_cleanup\". Valid: files, profile, solutionPath.");
         harness.Logs.Warnings.ShouldBeEmpty();
     }
@@ -234,18 +218,17 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public async Task CallTool_WrongCaseToolName_IsAnsweredWithTheProtocolError()
     {
-        // Arrange — the SDK dispatches by exact name too, so this call reaches no tool, and the guard has no
+        // The SDK dispatches by exact name too, so this call reaches no tool, and the guard has no
         // schema to check its keys against. A parameter error would send the caller to fix a key on a tool the
         // call can never reach.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
 
-        // Act
         Task<CallToolResult> call = harness.Client.CallToolAsync(
             "Resharper_Cleanup",
             new Dictionary<string, object?> { ["file"] = "src/A.cs" },
             cancellationToken: Ct).AsTask();
 
-        // Assert — the SDK's JSON-RPC error, not a tool result.
+        // The SDK's JSON-RPC error, not a tool result.
         var error = await Should.ThrowAsync<McpProtocolException>(call);
         error.ErrorCode.ShouldBe(McpErrorCode.InvalidParams);
         error.Message.ShouldContain("Unknown tool");
@@ -259,7 +242,7 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
     [Fact]
     public async Task CallTool_WrongCaseOptionalKey_IsRefusedRatherThanIgnored()
     {
-        // Arrange — the silent case: an optional parameter the binder cannot find takes its default, so a
+        // The silent case: an optional parameter the binder cannot find takes its default, so a
         // "Severity" key would run at Warning and nothing would say the argument went unread.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         harness.Environment.PlantSolution("App.sln");
@@ -269,14 +252,12 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
             Fixtures.ReadSarif("inspect-sample.json"),
             arguments => inspectArguments = [.. arguments]);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_inspect",
             new Dictionary<string, object?> { ["Severity"] = "Error" },
             cancellationToken: Ct);
 
-        // Assert — refused before jb ran. The harness leaves the pre-warm off, so the capture can only see
-        // this call.
+        // Refused before jb ran. The harness leaves the pre-warm off, so the capture can only see this call.
         result.ShouldHaveFailed().ShouldStartWith("Unknown parameter \"Severity\" on \"resharper_inspect\". Valid: ");
         inspectArguments.ShouldBeNull();
         harness.Logs.Warnings.ShouldBeEmpty();

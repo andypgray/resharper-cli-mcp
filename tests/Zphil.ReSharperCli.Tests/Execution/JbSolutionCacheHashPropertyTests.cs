@@ -69,15 +69,13 @@ public sealed class JbSolutionCacheHashPropertyTests
             JbNameGenerators.SolutionPath().ToArbitrary(),
             solutionPath =>
             {
-                // Arrange
                 string solutionName = Path.GetFileNameWithoutExtension(solutionPath);
                 string computed = JbSolutionCacheHash.Compute(solutionPath);
 
-                // Act
                 string directoryName = JbSolutionCacheHash.FirstGenerationDirectoryName(solutionPath);
                 string? parsed = JbCacheGenerations.MatchHash(directoryName, solutionName);
 
-                // Assert — null here would mean the writer produced a name its own reader rejects, which is
+                // null here would mean the writer produced a name its own reader rejects, which is
                 // how a solution silently stops owning its cache: nothing matches, so nothing is ever reset
                 // or seeded.
                 parsed.ShouldBe(
@@ -94,10 +92,9 @@ public sealed class JbSolutionCacheHashPropertyTests
             CaseVariant().ToArbitrary(),
             testCase =>
             {
-                // Act
                 string variantHash = JbSolutionCacheHash.Compute(testCase.Variant);
 
-                // Assert — jb folds A–Z when it hashes a solution path, so a path typed in another case has
+                // jb folds A–Z when it hashes a solution path, so a path typed in another case has
                 // to land on the generation the first spelling built.
                 variantHash.ShouldBe(
                     JbSolutionCacheHash.Compute(testCase.Path),
@@ -113,13 +110,10 @@ public sealed class JbSolutionCacheHashPropertyTests
             Substitution().ToArbitrary(),
             testCase =>
             {
-                // Arrange
                 string hash = JbSolutionCacheHash.Compute(testCase.Path);
 
-                // Act
                 string mutatedHash = JbSolutionCacheHash.Compute(testCase.Mutated);
 
-                // Assert
                 if (FoldAlike(testCase.Original, testCase.Replacement))
                     mutatedHash.ShouldBe(
                         hash,

@@ -13,11 +13,9 @@ public sealed class CleanupServiceArgumentTests
     [Fact]
     public void BuildArguments_MinimalConfig_ProducesExactFixedOrder()
     {
-        // Act
         List<string> arguments = CleanupService.BuildArguments(
             Configs.Bare(SolutionPath, CacheHome), ["src/A.cs"], CleanupService.DefaultProfile);
 
-        // Assert
         arguments.ShouldBe(
         [
             "cleanupcode",
@@ -32,13 +30,12 @@ public sealed class CleanupServiceArgumentTests
     [Fact]
     public void BuildArguments_AllOptionsPresent_AppendsInPinnedOrder()
     {
-        // Act — the settings file is one jb cannot discover, which is the only shape that earns --settings.
+        // The settings file is one jb cannot discover, which is the only shape that earns --settings.
         List<string> arguments = CleanupService.BuildArguments(
             Configs.With(SolutionPath, CacheHome, "/team/Shared.DotSettings", true, "Cfg.Ext", "cfg-source"),
             ["A.cs", "B.cs"],
             "Custom: No Reordering");
 
-        // Assert
         arguments.ShouldBe(
         [
             "cleanupcode",
@@ -56,11 +53,9 @@ public sealed class CleanupServiceArgumentTests
     [Fact]
     public void BuildArguments_ThroughAFilter_NamesTheFilterWhereTheSolutionWouldBe()
     {
-        // Act
         List<string> arguments = CleanupService.BuildArguments(
             Configs.Bare(SolutionPath, CacheHome), ["**/sln/src/A.cs"], CleanupService.DefaultProfile, "/tmp/App.cleanup-0123.slnf");
 
-        // Assert
         arguments.ShouldBe(
         [
             "cleanupcode",
@@ -75,14 +70,12 @@ public sealed class CleanupServiceArgumentTests
     [Fact]
     public void IncludePatterns_ThroughAFilter_AnchorsOnTheWholePathWhereASolutionWideRunStaysRelative()
     {
-        // Arrange — rooted at whatever this platform's root is, so the anchored spelling is the same everywhere.
+        // Rooted at whatever this platform's root is, so the anchored spelling is the same everywhere.
         string solutionDirectory = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "repo");
 
-        // Act
         List<string> filtered = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, true);
         List<string> solutionWide = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, false);
 
-        // Assert
         filtered.ShouldBe(["**/repo/src/A.cs"]);
         solutionWide.ShouldBe(["src/A.cs"]);
     }

@@ -4,10 +4,6 @@ namespace Zphil.ReSharperCli.Tests.TestDoubles;
 ///     Records whatever a sink is handed, thread-safely, with a bounded wait for "at least this much has
 ///     arrived".
 /// </summary>
-/// <remarks>
-///     A base class, so the poll loop and its give-up policy have one spelling rather than drifting apart
-///     when hand-rolled per test class.
-/// </remarks>
 /// <param name="patience">
 ///     How long a wait may go unanswered before it fails: long enough that only a hang reaches it, short
 ///     enough to fail rather than wedge the run.

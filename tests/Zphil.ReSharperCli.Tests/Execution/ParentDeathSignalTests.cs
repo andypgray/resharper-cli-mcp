@@ -15,10 +15,9 @@ public sealed class ParentDeathSignalTests
     [Fact]
     public void Wrap_ASetprivAndAResolvedTarget_ProducesTheVectorSetprivExpects()
     {
-        // Act
         SpawnCommand command = ParentDeathSignal.Wrap("/usr/bin/setpriv", "/home/u/.dotnet/tools/jb", "jb", ["inspectcode", "App.sln"]);
 
-        // Assert — the `--` separates setpriv's own options from the target's, which matters the moment a
+        // The `--` separates setpriv's own options from the target's, which matters the moment a
         // target argument starts with a dash, and every jb option does.
         command.FileName.ShouldBe("/usr/bin/setpriv");
         command.Arguments.ShouldBe(["--pdeathsig", "SIGKILL", "--", "/home/u/.dotnet/tools/jb", "inspectcode", "App.sln"]);
@@ -30,12 +29,11 @@ public sealed class ParentDeathSignalTests
     [Fact]
     public void Wrap_ATargetThatCouldNotBeResolved_DeclinesToWrapIt()
     {
-        // Arrange — jb is not installed, so nothing on PATH resolved. Wrapped, the spawn would succeed and
+        // jb is not installed, so nothing on PATH resolved. Wrapped, the spawn would succeed and
         // exit non-zero with a setpriv exec error, instead of throwing the Win32Exception a missing executable
         // throws.
         SpawnCommand command = ParentDeathSignal.Wrap("/usr/bin/setpriv", null, "jb", ["inspectcode", "--version"]);
 
-        // Assert
         command.FileName.ShouldBe("jb");
         command.Arguments.ShouldBe(["inspectcode", "--version"]);
         command.Wrapped.ShouldBeFalse();
@@ -44,7 +42,7 @@ public sealed class ParentDeathSignalTests
     [Fact]
     public void Wrap_NoArguments_StillWraps()
     {
-        // Assert — the vector is well-formed with an empty tail, so the wrap does not depend on the caller
+        // The vector is well-formed with an empty tail, so the wrap does not depend on the caller
         // having passed something.
         ParentDeathSignal.Wrap("/usr/bin/setpriv", "/usr/bin/jb", "jb", [])
             .Arguments.ShouldBe(["--pdeathsig", "SIGKILL", "--", "/usr/bin/jb"]);

@@ -28,7 +28,9 @@ internal static class ResponseTruncator
     /// <summary>
     ///     Resolves the character cap from the MCP client's <c>MAX_MCP_OUTPUT_TOKENS</c> budget.
     /// </summary>
-    /// <remarks>Falls back to <see cref="DefaultMaxChars" /> when the value is unset, not an integer, or not positive.</remarks>
+    /// <remarks>
+    ///     Falls back to <see cref="DefaultMaxChars" /> when the value is unset, not an integer, or not positive.
+    /// </remarks>
     internal static int ComputeMaxChars(string? maxMcpOutputTokens)
     {
         if (int.TryParse(maxMcpOutputTokens, out int tokens) && tokens > 0) return (int)(tokens * CharsPerToken);
@@ -37,8 +39,7 @@ internal static class ResponseTruncator
     }
 
     /// <summary>
-    ///     Resolves the character cap from <see cref="MaxTokensVariable" /> in <paramref name="environment" />, so
-    ///     the lookup is spelt once.
+    ///     Resolves the character cap from <see cref="MaxTokensVariable" /> in <paramref name="environment" />.
     /// </summary>
     internal static int ComputeMaxChars(IEnvironment? environment)
     {

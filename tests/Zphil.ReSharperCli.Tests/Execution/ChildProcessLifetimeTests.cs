@@ -26,7 +26,7 @@ public sealed class ChildProcessLifetimeTests
     [Fact]
     public void Guarantee_IsOneOfTheThreeTheServerKnowsHowToReport()
     {
-        // Assert — the value rides on the startup fingerprint, so an unrecognised one would reach a reader as
+        // The value rides on the startup fingerprint, so an unrecognised one would reach a reader as
         // a field they have no way to interpret.
         using ChildProcessLifetime lifetime = Lifetime();
 
@@ -39,7 +39,7 @@ public sealed class ChildProcessLifetimeTests
     [Fact(Skip = "The job object is a Windows primitive.", SkipUnless = nameof(OnWindows))]
     public void Guarantee_OnWindows_IsTheJobObject()
     {
-        // Assert — a job creation that silently failed would leave a server reporting "none", which is safe but
+        // A job creation that silently failed would leave a server reporting "none", which is safe but
         // lets a jb outlive its server.
         using ChildProcessLifetime lifetime = Lifetime();
 
@@ -49,7 +49,7 @@ public sealed class ChildProcessLifetimeTests
     [Fact(Skip = "The job object is a Windows primitive.", SkipUnless = nameof(OnWindows))]
     public void Rewrite_OnWindows_LeavesTheCommandAlone()
     {
-        // Assert — the job binds a process that has already started, so nothing stands between the caller's
+        // The job binds a process that has already started, so nothing stands between the caller's
         // command and the one that runs. Only the Linux path rewrites.
         using ChildProcessLifetime lifetime = Lifetime();
 
@@ -63,7 +63,7 @@ public sealed class ChildProcessLifetimeTests
     [Fact(Skip = "Windows and Linux both have a primitive to apply.", SkipUnless = nameof(WithoutAPrimitive))]
     public async Task Dispose_WhereThePlatformOffersNoPrimitive_LeavesARunningChildExactlyAsItWas()
     {
-        // Arrange — a platform with no equivalent gets no guard, rather than a heuristic that is wrong in ways
+        // A platform with no equivalent gets no guard, rather than a heuristic that is wrong in ways
         // nobody can predict.
         ChildProcessLifetime lifetime = Lifetime();
         lifetime.Guarantee.ShouldBe(ChildProcessLifetime.NoGuarantee);
@@ -78,10 +78,8 @@ public sealed class ChildProcessLifetimeTests
 
         try
         {
-            // Act
             lifetime.Dispose();
 
-            // Assert
             await Task.Delay(TimeSpan.FromSeconds(1), Ct);
             child.HasExited.ShouldBeFalse();
         }

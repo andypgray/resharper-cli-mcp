@@ -63,14 +63,14 @@ public sealed class JbCacheGenerationsTests : IDisposable
     [Fact(Skip = "Only Windows reads two spellings of a name as one.", SkipUnless = nameof(OnWindows))]
     public void MatchHash_OnWindows_ASolutionNameSpeltInAnotherCase_ReturnsTheHash()
     {
-        // Assert — NTFS reads both spellings as one file, so jb's directory for this solution is this solution's.
+        // NTFS reads both spellings as one file, so jb's directory for this solution is this solution's.
         JbCacheGenerations.MatchHash("_app.core.400500600.00", "App.Core").ShouldBe("400500600");
     }
 
     [Fact]
     public void Find_CacheHomeWithSeveralSolutions_ReturnsOnlyThisSolutionsGenerations()
     {
-        // Arrange — one solution's two generations, a same-prefixed sibling solution and an unrelated solution;
+        // One solution's two generations, a same-prefixed sibling solution and an unrelated solution;
         // a file named like one of this solution's generations, which a generation is not, since jb writes only
         // directories; and a sidecar of the server's own, which no generation parser reads.
         string cacheHome = _environment.CreateTempDirectory();
@@ -81,10 +81,8 @@ public sealed class JbCacheGenerationsTests : IDisposable
         File.WriteAllText(Path.Combine(cacheHome, "_App.100200300.02"), string.Empty);
         File.WriteAllText(Path.Combine(cacheHome, ".resharper-cli-mcp-abc.lock"), string.Empty);
 
-        // Act
         List<JbCacheGeneration> generations = JbCacheGenerations.Find(cacheHome, "App");
 
-        // Assert
         generations.Select(generation => generation.Name)
             .ShouldBe(["_App.100200300.00", "_App.100200300.01"]);
         generations.Select(generation => generation.Hash).Distinct().ShouldHaveSingleItem();
@@ -94,23 +92,22 @@ public sealed class JbCacheGenerationsTests : IDisposable
     [Fact]
     public void Find_TwoSolutionsSharingAFileName_ReturnsBothHashes()
     {
-        // Arrange — same file name, different directories, so jb hashed them apart and recorded neither path:
+        // Same file name, different directories, so jb hashed them apart and recorded neither path:
         // by name alone the two cannot be told apart.
         string cacheHome = _environment.CreateTempDirectory();
         CacheHomes.PlantGeneration(cacheHome, "_App.1344362500.00");
         CacheHomes.PlantGeneration(cacheHome, "_App.-1749040816.00");
 
-        // Act
         List<JbCacheGeneration> generations = JbCacheGenerations.Find(cacheHome, "App");
 
-        // Assert — in ordinal order, since the order Find returns is not this test's claim.
+        // In ordinal order, since the order Find returns is not this test's claim.
         generations.Select(generation => generation.Hash).Order(StringComparer.Ordinal).ShouldBe(["-1749040816", "1344362500"]);
     }
 
     [Fact]
     public void Find_CacheHomeThatDoesNotExistYet_IsEmptyRatherThanThrowing()
     {
-        // Assert — nothing has ever run against this cache home, which is "nothing to drop" and not a fault.
+        // Nothing has ever run against this cache home, which is "nothing to drop" and not a fault.
         string missing = Path.Combine(_environment.CreateTempDirectory(), "never-created");
 
         JbCacheGenerations.Find(missing, "App").ShouldBeEmpty();
@@ -119,17 +116,15 @@ public sealed class JbCacheGenerationsTests : IDisposable
     [Fact]
     public void FindFor_TwoCheckoutsSharingACacheHome_SplitsOwnershipByTheComputedHash()
     {
-        // Arrange — this solution's generation planted under its real computed hash, beside a same-named
+        // This solution's generation planted under its real computed hash, beside a same-named
         // checkout at another path and a solution that shares nothing but the cache home.
         string cacheHome = _environment.CreateTempDirectory();
         string ours = CacheHomes.PlantGenerationFor(cacheHome, "/repo/App.sln");
         string theirs = CacheHomes.PlantGenerationFor(cacheHome, "/elsewhere/App.sln");
         CacheHomes.PlantGeneration(cacheHome, "_Other.99.00");
 
-        // Act
         JbSolutionGenerations generations = JbCacheGenerations.FindFor(cacheHome, "/repo/App.sln");
 
-        // Assert
         generations.Owned.Select(generation => generation.FullPath).ShouldBe([ours]);
         generations.Neighbours.Select(generation => generation.FullPath).ShouldBe([theirs]);
     }
@@ -149,7 +144,6 @@ public sealed class JbCacheGenerationsTests : IDisposable
     [Fact]
     public void IsNeighbourOf_TheSolutionsOwnGeneration_IsFalse()
     {
-        // Assert
         string own = JbSolutionCacheHash.FirstGenerationDirectoryName("/repo/App.sln");
 
         JbCacheGenerations.IsNeighbourOf(own, "/repo/App.sln").ShouldBeFalse();

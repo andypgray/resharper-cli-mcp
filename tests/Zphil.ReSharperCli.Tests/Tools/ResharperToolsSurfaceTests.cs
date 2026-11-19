@@ -22,8 +22,8 @@ namespace Zphil.ReSharperCli.Tests.Tools;
 ///     </para>
 ///     <para>
 ///         The title is pinned on <c>Tool.Title</c> alone. MCP SDK 2.2.0 writes the
-///         <c>[McpServerTool(Title = …)]</c> value into <c>Tool.Annotations.Title</c> as well, so both
-///         carry it today and asserting both would pin one fact twice.
+///         <c>[McpServerTool(Title = …)]</c> value into <c>Tool.Annotations.Title</c> as well, so asserting
+///         both would pin one fact twice.
 ///     </para>
 /// </remarks>
 public sealed class ResharperToolsSurfaceTests(AdvertisedToolsFixture advertised)
@@ -48,7 +48,7 @@ public sealed class ResharperToolsSurfaceTests(AdvertisedToolsFixture advertised
     [Fact]
     public void ListTools_AdvertisesExactlyThePinnedTools()
     {
-        // Act — the whole set, not containment: a tool this table does not name is as much a change to the
+        // The whole set, not containment: a tool this table does not name is as much a change to the
         // published surface as a missing one. Sorted because the order tools/list returns is the discovery
         // order, which is not a contract.
         IEnumerable<string> names = advertised.Tools
@@ -58,7 +58,6 @@ public sealed class ResharperToolsSurfaceTests(AdvertisedToolsFixture advertised
             .Select(row => row.Data.Item1)
             .Order(StringComparer.Ordinal);
 
-        // Assert
         names.ShouldBe(pinned);
     }
 
@@ -72,11 +71,11 @@ public sealed class ResharperToolsSurfaceTests(AdvertisedToolsFixture advertised
         bool idempotent,
         bool openWorld)
     {
-        // Act — the raw protocol DTO rather than the client wrapper, because that object is what is
+        // The raw protocol DTO rather than the client wrapper, because that object is what is
         // serialized onto the wire and so what a directory listing renders.
         Tool tool = advertised.Tools.ShouldAdvertise(name).ProtocolTool;
 
-        // Assert — the four hints travel together in one annotations object, so a null one loses all four.
+        // The four hints travel together in one annotations object, so a null one loses all four.
         tool.Title.ShouldBe(title);
 
         ToolAnnotations? annotations = tool.Annotations;
@@ -90,7 +89,7 @@ public sealed class ResharperToolsSurfaceTests(AdvertisedToolsFixture advertised
     [Fact]
     public void TruncationHintFor_KnownTools_MapEachToItsOwnRemedy()
     {
-        // Assert — inspect's remedy is a narrower next scan or a report file; cleanup's and reset's are the
+        // Inspect's remedy is a narrower next scan or a report file; cleanup's and reset's are the
         // reassurance that the work was done in full, so a chopped report cannot read as chopped work.
         ResharperTools.TruncationHintFor(ResharperTools.InspectToolName).ShouldBe(IssueMarkdownFormatter.TruncationRemedy);
         ResharperTools.TruncationHintFor(ResharperTools.CleanupToolName).ShouldBe(CleanupSummaryFormatter.CleanupRanInFull);
@@ -100,7 +99,6 @@ public sealed class ResharperToolsSurfaceTests(AdvertisedToolsFixture advertised
     [Fact]
     public void TruncationHintFor_UnknownTool_ReturnsEmpty()
     {
-        // Assert
         ResharperTools.TruncationHintFor("some_other_tool").ShouldBe("");
         ResharperTools.TruncationHintFor(null).ShouldBe("");
     }

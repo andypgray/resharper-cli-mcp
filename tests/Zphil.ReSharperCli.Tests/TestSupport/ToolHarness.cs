@@ -31,8 +31,6 @@ internal static class ToolHarness
         JbLocator jbLocator = new(processRunner, environment, NullLogger<JbLocator>.Instance);
         ConfigResolver configResolver = new(jbLocator, environment, NullLogger<ConfigResolver>.Instance);
 
-        // One lock and one yield for the whole graph, shared by the runner and the reset as the composition
-        // root shares them.
         JbRunLock runLock = JbRunners.Lock();
         JbRunYield runYield = JbRunners.Yield();
         JbRunner jbRunner = JbRunners.Create(processRunner, runLock, runYield);

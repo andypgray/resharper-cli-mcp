@@ -19,30 +19,25 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void ForCleanup_NoWarnings_IsEmpty()
     {
-        // Act
         string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, null));
 
-        // Assert — the ordinary case adds nothing at all, not even a blank line.
+        // The ordinary case adds nothing at all, not even a blank line.
         banner.ShouldBe("");
     }
 
     [Fact]
     public void ForInspect_NoWarningsRecordedAtAll_IsEmpty()
     {
-        // Act
         string banner = ConfigWarningBanner.ForInspect(new ConfigWarnings(null, null));
 
-        // Assert
         banner.ShouldBe("");
     }
 
     [Fact]
     public void ForCleanup_UnreadableSettings_NamesThePathTheReasonAndTheConsequence()
     {
-        // Act
         string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, ReadFailure));
 
-        // Assert
         banner.ShouldBe(
             "WARNING: could not read ReSharper settings \"C:/repo/App.sln.DotSettings\" "
             + "(An XML comment cannot contain '--'. Line 12, position 40.). Any cleanup profile the file "
@@ -53,10 +48,9 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void ForInspect_UnreadableSettings_SaysNothing()
     {
-        // Act
         string banner = ConfigWarningBanner.ForInspect(new ConfigWarnings(null, ReadFailure));
 
-        // Assert — jb reads the settings file itself, so inspection severities are intact. Only the
+        // jb reads the settings file itself, so inspection severities are intact. Only the
         // cleanup-profile lookup was lost, and inspect runs no cleanup profile.
         banner.ShouldBe("");
     }
@@ -64,10 +58,9 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void ForInspect_MissingSettingsPath_NamesTheEnvironmentVariableAndThePath()
     {
-        // Act
         string banner = ConfigWarningBanner.ForInspect(new ConfigWarnings("C:/repo/gone.DotSettings", null));
 
-        // Assert — this one does reach inspect: the severities that file was to carry were never applied.
+        // This one does reach inspect: the severities that file was to carry were never applied.
         banner.ShouldBe(
             "WARNING: JB_SETTINGS_PATH is set to \"C:/repo/gone.DotSettings\" but no such file exists, so "
             + "the ReSharper settings it names were not applied to this run.\n\n");
@@ -76,10 +69,8 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void ForCleanup_BothWarnings_EmitsOnePerLineEndingInABlankLine()
     {
-        // Act
         string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings("C:/repo/gone.DotSettings", ReadFailure));
 
-        // Assert
         string[] lines = banner.Split('\n');
         lines.Length.ShouldBe(4, banner); // two warnings, then the blank line separating them from the body
         lines[0].ShouldStartWith("WARNING: JB_SETTINGS_PATH is set to");
@@ -91,14 +82,12 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void ForCleanup_ReasonSpanningLines_IsFlattenedOntoOne()
     {
-        // Arrange — the reason is an exception message, and one with an embedded newline would make the
+        // The reason is an exception message, and one with an embedded newline would make the
         // banner's tail read as body text.
         SettingsReadFailure failure = new("C:/repo/App.sln.DotSettings", "Access denied.\r\nRetry as admin.");
 
-        // Act
         string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, failure));
 
-        // Assert
         banner.ShouldContain("(Access denied. Retry as admin.)");
         banner.Split('\n').Length.ShouldBe(3, banner); // one warning line, then the blank-line separator
     }
@@ -106,7 +95,7 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void Render_BodyThatWouldFitWithoutTheBanner_ReducesSoTheTotalStillFits()
     {
-        // Arrange — the budget is one character short of banner + Full, so Full fits the raw budget and does
+        // The budget is one character short of banner + Full, so Full fits the raw budget and does
         // not fit the banner-charged one. Without the deduction the total would overshoot and hand the
         // truncator the mid-chop the renderer exists to prevent.
         CleanupOutcome outcome = OutcomeWith(20, CleanupFileStatus.Unchanged);
@@ -114,10 +103,8 @@ public sealed class ConfigWarningBannerTests
         string full = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
         int maxChars = banner.Length + full.Length - 1;
 
-        // Act
         string result = banner + Render(outcome, ResponseTruncator.BudgetForBody(maxChars, banner));
 
-        // Assert
         full.Length.ShouldBeLessThanOrEqualTo(maxChars); // precondition: only the banner pushes it over
         result.Length.ShouldBeLessThanOrEqualTo(maxChars);
         result.ShouldContain("--- DETAIL REDUCED ---");
@@ -126,17 +113,15 @@ public sealed class ConfigWarningBannerTests
     [Fact]
     public void Render_BudgetThatOnlyMinimalFits_KeepsTheBannerWhole()
     {
-        // Arrange — every entry changed, so Full through Low render identically and the ladder drops
+        // Every entry changed, so Full through Low render identically and the ladder drops
         // straight through them to Minimal. The banner is the one thing that must not shrink with the body:
         // the files are already rewritten, and with the wrong profile.
         CleanupOutcome outcome = OutcomeWith(40, CleanupFileStatus.Changed);
         string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, ReadFailure));
         int maxChars = banner.Length + CleanupSummaryFormatter.Format(outcome, DetailLevel.Low).Length - 1;
 
-        // Act
         string result = banner + Render(outcome, ResponseTruncator.BudgetForBody(maxChars, banner));
 
-        // Assert
         result.Length.ShouldBeLessThanOrEqualTo(maxChars);
         result.ShouldContain("Reduced to Minimal");
         result.ShouldContain("Cleanup completed with profile \"Built-in: Full Cleanup\". 40 of 40 file(s)");

@@ -22,10 +22,8 @@ public sealed class InspectServiceArgumentTests
     [Fact]
     public void BuildArguments_MinimalConfig_ProducesExactFixedOrder()
     {
-        // Act
         List<string> arguments = InspectService.BuildArguments(Configs.Bare(SolutionPath, CacheHome), OutputFile, null, InspectSeverity.Warning);
 
-        // Assert
         arguments.ShouldBe(
         [
             "inspectcode",
@@ -42,14 +40,14 @@ public sealed class InspectServiceArgumentTests
     [Fact]
     public void BuildArguments_AllOptionsPresent_AppendsInPinnedOrder()
     {
-        // Act — the settings file is one jb cannot discover, which is the only shape that earns --settings.
+        // The settings file is one jb cannot discover, which is the only shape that earns --settings.
         List<string> arguments = InspectService.BuildArguments(
             Configs.With(SolutionPath, CacheHome, "/team/Shared.DotSettings", true, "Cfg.Ext", "cfg-source"),
             OutputFile,
             ["src/A.cs", "src/B.cs"],
             InspectSeverity.Error);
 
-        // Assert — --include precedes the shared config tail (jb is flag-order-insensitive, so the order is
+        // --include precedes the shared config tail (jb is flag-order-insensitive, so the order is
         // this server's choice).
         arguments.ShouldBe(
         [
@@ -71,17 +69,15 @@ public sealed class InspectServiceArgumentTests
     [Fact]
     public void BuildArguments_EmptyFiles_OmitsIncludeFlag()
     {
-        // Act
         List<string> arguments = InspectService.BuildArguments(Configs.Bare(SolutionPath, CacheHome), OutputFile, [], InspectSeverity.Warning);
 
-        // Assert
         arguments.ShouldNotContain(argument => argument.StartsWith("--include", StringComparison.Ordinal));
     }
 
     [Fact]
     public void WarmUpSeverity_IsTheResharperInspectDefault()
     {
-        // Arrange — read the tool's own declared default rather than restating it, so lowering or raising
+        // Read the tool's own declared default rather than restating it, so lowering or raising
         // that default fails here instead of silently leaving the pre-warm on the old one.
         ParameterInfo severityParameter = typeof(ResharperTools)
             .GetMethod(nameof(ResharperTools.InspectAsync))!
@@ -89,7 +85,7 @@ public sealed class InspectServiceArgumentTests
             .Single(parameter => parameter.Name == "severity");
         var toolDefault = (InspectSeverity)severityParameter.DefaultValue!;
 
-        // Assert — this is the pin that keeps a pre-warm warming the generation a real call opens. If the
+        // This is the pin that keeps a pre-warm warming the generation a real call opens. If the
         // argument lists diverge, the pre-warm warms a cache nothing reads, and nothing says so.
         InspectService.WarmUpSeverity.ShouldBe(toolDefault);
     }
@@ -97,7 +93,6 @@ public sealed class InspectServiceArgumentTests
     [Fact]
     public async Task WarmCacheAsync_BuildsWhatADefaultSolutionWideInspectBuilds()
     {
-        // Arrange
         using FakeEnvironment environment = new();
         ResolvedConfig config = Configs.With(
             SolutionPath, environment.CreateTempDirectory(), "/team/Shared.DotSettings", true, "Cfg.Ext", "cfg-source");
@@ -112,10 +107,9 @@ public sealed class InspectServiceArgumentTests
             });
         InspectService service = new(JbRunners.Create(processRunner));
 
-        // Act
         await service.WarmCacheAsync(config, Ct);
 
-        // Assert — element for element, modulo the throwaway output path, so the warm-up cannot drift into
+        // Element for element, modulo the throwaway output path, so the warm-up cannot drift into
         // opening a different cache generation from the one a real call opens.
         captured.ShouldNotBeNull();
         string outputFile = JbStubs.OutputPathOf(captured).ShouldNotBeNull();

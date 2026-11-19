@@ -113,7 +113,9 @@ internal static class CompileOwnership
         return separator < 0 || Contains(pattern[..separator], file);
     }
 
-    /// <summary>Determines whether <paramref name="path" /> is strictly under the directory <paramref name="directory" />.</summary>
+    /// <summary>
+    ///     Determines whether <paramref name="path" /> is strictly under the directory <paramref name="directory" />.
+    /// </summary>
     private static bool Contains(string directory, string path)
     {
         string prefix = Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;

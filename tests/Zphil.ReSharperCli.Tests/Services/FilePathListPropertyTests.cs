@@ -53,10 +53,8 @@ public sealed class FilePathListPropertyTests : IDisposable
             EntryList().ToArbitrary(),
             files =>
             {
-                // Act
                 IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
 
-                // Assert
                 split.ShouldBe(
                     NaiveExpansion(files),
                     $"Splitting [{string.Join(" | ", files)}] must agree with expanding every entry and "
@@ -72,13 +70,11 @@ public sealed class FilePathListPropertyTests : IDisposable
             EntryList().ToArbitrary(),
             files =>
             {
-                // Arrange
                 IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
 
-                // Act
                 IReadOnlyList<string> resplit = FilePathList.Split(split, _solutionDirectory);
 
-                // Assert — the same list instance, not an equal copy. "Returns files itself when nothing needed
+                // The same list instance, not an equal copy. "Returns files itself when nothing needed
                 // splitting" is the documented signal that a second pass changed nothing, and a caller that
                 // normalizes twice must not pay a copy for the second.
                 resplit.ShouldBeSameAs(
@@ -95,7 +91,7 @@ public sealed class FilePathListPropertyTests : IDisposable
             HostileEntry().ToArbitrary(),
             entry =>
             {
-                // Act & Assert — translation runs on the way to jb, after validation has decided the call is
+                // Translation runs on the way to jb, after validation has decided the call is
                 // worth making, so an entry the path APIs refuse has to be left for the error that names it
                 // rather than crash a run the caller is already waiting on.
                 Should.NotThrow(

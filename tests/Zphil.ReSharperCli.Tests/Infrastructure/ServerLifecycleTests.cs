@@ -63,16 +63,14 @@ public sealed class ServerLifecycleTests : IDisposable
     [Fact]
     public async Task StartAsync_ReportsTheOrphanGuardThisPlatformActuallyGot()
     {
-        // Arrange — asserted against the lifetime the fingerprint was built over rather than a literal, since
+        // Asserted against the lifetime the fingerprint was built over rather than a literal, since
         // the answer is a property of the platform. What is pinned is that the line reports the guarantee in
         // force: a job object that failed to create leaves a server behaving like one with no guard,
         // and this field is the only place that difference is ever visible.
         ServerLifecycle lifecycle = Lifecycle();
 
-        // Act
         await lifecycle.StartAsync(Ct);
 
-        // Assert
         _logs.ShouldHaveSingleLineWith("OrphanGuard").Property("OrphanGuard").ShouldBe(_childLifetime!.Guarantee);
     }
 
@@ -87,7 +85,6 @@ public sealed class ServerLifecycleTests : IDisposable
         // The startup line is the only place either switch's position appears.
         _environment.SetVariable(variable, "off");
 
-        // Act
         await Lifecycle().StartAsync(Ct);
 
         // Each field reads its own variable, so the other stays on.
@@ -99,14 +96,12 @@ public sealed class ServerLifecycleTests : IDisposable
     [Fact]
     public async Task StopAsync_ReportsHowLongTheProcessRan()
     {
-        // Arrange
         ServerLifecycle lifecycle = Lifecycle();
         await lifecycle.StartAsync(Ct);
 
-        // Act
         await lifecycle.StopAsync(Ct);
 
-        // Assert — the replacement for the quieted Hosting shutdown lines, and the bracket that makes a
+        // The replacement for the quieted Hosting shutdown lines, and the bracket that makes a
         // session's span readable at a glance.
         LogEntry stopping = _logs.ShouldHaveSingleLineWith("Uptime");
         stopping.Level.ShouldBe(LogLevel.Information);
@@ -116,15 +111,13 @@ public sealed class ServerLifecycleTests : IDisposable
     [Fact]
     public async Task StartAndStop_OpenNoRunScope()
     {
-        // Arrange — startup and shutdown happen outside any tool call or pre-warm pass, so neither line may
-        // carry a run id.
+        // Startup and shutdown happen outside any tool call or pre-warm pass, so neither line may carry a run id.
         ServerLifecycle lifecycle = Lifecycle();
 
-        // Act
         await lifecycle.StartAsync(Ct);
         await lifecycle.StopAsync(Ct);
 
-        // Assert — lines were written, so the claim below is about them rather than about an empty capture.
+        // Lines were written, so the claim below is about them rather than about an empty capture.
         _logs.Entries.ShouldNotBeEmpty();
         _logs.Entries.ShouldAllBe(entry => entry.ScopeValue(RunIdScope.PropertyName) == null);
     }

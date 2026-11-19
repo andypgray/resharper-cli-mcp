@@ -24,23 +24,19 @@ public sealed class StringCoercerFactoryTests
     [InlineData("[A]")]
     public void Deserialize_JsonString_PassesThroughVerbatim(string value)
     {
-        // Arrange
         string json = JsonSerializer.Serialize(value);
 
-        // Act
         var result = JsonSerializer.Deserialize<string>(json, Options);
 
-        // Assert
         result.ShouldBe(value);
     }
 
     [Fact]
     public void Deserialize_SingleElementArray_UnwrapsToString()
     {
-        // Act — the headline case: model wrapped a scalar in a one-element array.
+        // The headline case: model wrapped a scalar in a one-element array.
         var result = JsonSerializer.Deserialize<string>("""["A"]""", Options);
 
-        // Assert
         result.ShouldBe("A");
     }
 
@@ -50,10 +46,8 @@ public sealed class StringCoercerFactoryTests
     [InlineData("[]")]
     public void Deserialize_AbsentValue_ReturnsNull(string json)
     {
-        // Act
         var result = JsonSerializer.Deserialize<string>(json, Options);
 
-        // Assert
         result.ShouldBeNull();
     }
 
@@ -70,10 +64,9 @@ public sealed class StringCoercerFactoryTests
         string json,
         string message)
     {
-        // Act
         var ex = Should.Throw<UserErrorException>(() => JsonSerializer.Deserialize<string>(json, Options));
 
-        // Assert — the message names the offending token kind so the model can self-correct.
+        // The message names the offending token kind so the model can self-correct.
         ex.Message.ShouldBe(message);
     }
 }

@@ -17,7 +17,9 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
     /// <summary>The profile applied when the caller does not specify one.</summary>
     public const string DefaultProfile = "Built-in: Full Cleanup";
 
-    /// <summary>The <c>jb</c> subcommand this service runs, which <see cref="JbRunner" /> tells apart by name.</summary>
+    /// <summary>
+    ///     The <c>jb</c> subcommand this service runs, which <see cref="JbRunner" /> tells apart by name.
+    /// </summary>
     internal const string Subcommand = "cleanupcode";
 
     /// <summary>

@@ -81,10 +81,6 @@ internal static class JbNameGenerators
     ///     Generates the directory name <c>jb</c> gives a generation of <paramref name="solutionName" />, in the
     ///     <c>_{name}.{hash}.{generation}</c> shape, paired with its hash.
     /// </summary>
-    /// <remarks>
-    ///     Composed here so a property can hand the parser a name that is well formed by construction rather
-    ///     than one hand-spelled per test.
-    /// </remarks>
     internal static Gen<(string DirectoryName, string Hash)> GenerationDirectoryName(string solutionName)
     {
         return CacheHash().SelectMany(

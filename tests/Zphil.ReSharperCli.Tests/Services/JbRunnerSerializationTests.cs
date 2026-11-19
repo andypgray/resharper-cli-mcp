@@ -45,19 +45,17 @@ public sealed class JbRunnerSerializationTests : IDisposable
     [Fact]
     public async Task InspectAndCleanupOfOneSolution_RunOneAtATime()
     {
-        // Arrange — the two tools share one cache generation, so they contend with each other too. The
+        // The two tools share one cache generation, so they contend with each other too. The
         // serialization lives entirely in JbRunner, so the only way either service escapes it is by bypassing
         // the runner, and one call through each is what catches either of them doing so.
         InspectService inspect = new(_runner);
         CleanupService cleanup = new(_runner, JbRunners.Filter(_environment.CreateTempDirectory()), NullLogger<CleanupService>.Instance);
         SolutionFiles.Plant(_solutionDirectory, "src/A.cs", "content");
 
-        // Act
         Task inspectRun = inspect.RunAsync(_config, null, InspectSeverity.Warning, Ct);
         Task cleanupRun = cleanup.RunAsync(_config, ["src/A.cs"], CleanupService.DefaultProfile, Ct);
         await Task.WhenAll(inspectRun, cleanupRun);
 
-        // Assert
         _probe.Runs.ShouldBe(2);
         _probe.MaxConcurrent.ShouldBe(1);
     }
@@ -65,7 +63,7 @@ public sealed class JbRunnerSerializationTests : IDisposable
     [Fact]
     public async Task InspectOfOneSolutionAndCleanupOfAnother_RunOneAtATime()
     {
-        // Arrange — a second solution in a directory of its own, so the two calls take different cache
+        // A second solution in a directory of its own, so the two calls take different cache
         // generations and the lock lets both straight through. Run together, jb runs against different
         // solutions slow each other by multiples, enough to carry a one-file cleanup past the default cap.
         InspectService inspect = new(_runner);
@@ -76,12 +74,10 @@ public sealed class JbRunnerSerializationTests : IDisposable
         string otherFile = Path.Combine(Path.GetDirectoryName(otherSolutionPath)!, "B.cs");
         await File.WriteAllTextAsync(otherFile, "content", Ct);
 
-        // Act
         Task inspectRun = inspect.RunAsync(_config, null, InspectSeverity.Warning, Ct);
         Task cleanupRun = cleanup.RunAsync(otherConfig, ["B.cs"], CleanupService.DefaultProfile, Ct);
         await Task.WhenAll(inspectRun, cleanupRun);
 
-        // Assert
         _probe.Runs.ShouldBe(2);
         _probe.MaxConcurrent.ShouldBe(1);
     }
@@ -89,15 +85,14 @@ public sealed class JbRunnerSerializationTests : IDisposable
     [Fact]
     public async Task ConcurrencyProbe_DrivenWithNoLockInBetween_ObservesTheOverlap()
     {
-        // Arrange — the guard on the MaxConcurrent assertions above: unless the probe can see two runs at
+        // The guard on the MaxConcurrent assertions above: unless the probe can see two runs at
         // once, "MaxConcurrent is 1" would mean nothing.
 
-        // Act — straight at the process runner, with no JbRunner and so no lock between the callers.
+        // Straight at the process runner, with no JbRunner and so no lock between the callers.
         await Task.WhenAll(
             _probe.RunAsync("jb", ["inspectcode"], JbRunTimeout.Default, Ct),
             _probe.RunAsync("jb", ["inspectcode"], JbRunTimeout.Default, Ct));
 
-        // Assert
         _probe.MaxConcurrent.ShouldBe(2);
     }
 

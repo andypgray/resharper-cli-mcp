@@ -69,10 +69,8 @@ public sealed class FilePathListTests : IDisposable
     [InlineData(new[] { "a.cs;b.cs", "c.cs", "d.cs,e.cs" }, new[] { "a.cs", "b.cs", "c.cs", "d.cs", "e.cs" })]
     public void Split_JoinedEntries_ExpandInPlaceOnEitherDelimiter(string[] files, string[] expected)
     {
-        // Act
         IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
 
-        // Assert
         split.ShouldBe(expected);
     }
 
@@ -80,49 +78,42 @@ public sealed class FilePathListTests : IDisposable
     [MemberData(nameof(NothingToSplit))]
     public void Split_NothingToSplit_ReturnsTheOriginalList(string[] files)
     {
-        // Act
         IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
 
-        // Assert
         split.ShouldBeSameAs(files);
     }
 
     [Fact]
     public void Split_EntryNamingAFileThatExists_IsNeverSplit()
     {
-        // Arrange — the guard that makes splitting safe for the destructive tool: a comma is a legal filename
+        // The guard that makes splitting safe for the destructive tool: a comma is a legal filename
         // character, so an entry that already resolves to a real file is kept verbatim.
         string[] files = ["Foo,Bar.cs"];
         SolutionFiles.Plant(_solutionDirectory, "Foo,Bar.cs");
 
-        // Act
         IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
 
-        // Assert
         split.ShouldBeSameAs(files);
     }
 
     [Fact]
     public void Split_EntryOfNothingButDelimiters_IsKeptVerbatim()
     {
-        // Arrange — splitting this yields no fragments at all. Keeping it lets the caller's own list reach the
+        // Splitting this yields no fragments at all. Keeping it lets the caller's own list reach the
         // existing validation, which names what was sent rather than silently dropping the entry.
         string[] files = [" , ; "];
 
-        // Act
         IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
 
-        // Assert
         split.ShouldBeSameAs(files);
     }
 
     [Fact]
     public void Split_NullFiles_PassesThrough()
     {
-        // Act — inspect's files argument is optional, and a solution-wide scan must stay solution-wide.
+        // Inspect's files argument is optional, and a solution-wide scan must stay solution-wide.
         IReadOnlyList<string>? split = FilePathList.Split(null, _solutionDirectory);
 
-        // Assert
         split.ShouldBeNull();
     }
 
@@ -138,66 +129,57 @@ public sealed class FilePathListTests : IDisposable
     [InlineData("../shared/A.cs")]
     public void ToIncludePattern_FullyQualifiedEntry_IsRespeltRelativeToTheSolution(string relative)
     {
-        // Arrange
         string fullyQualified = Path.GetFullPath(Path.Combine(_solutionDirectory, relative));
 
-        // Act
         string pattern = FilePathList.ToIncludePattern(fullyQualified, _solutionDirectory);
 
-        // Assert — forward-slashed whatever the platform's separator.
+        // Forward-slashed whatever the platform's separator.
         pattern.ShouldBe(relative);
     }
 
     [Fact(Skip = "Only Windows spells a path with a drive letter.", SkipUnless = nameof(OnWindows))]
     public void ToIncludePattern_TheFieldSpelling_Resolves()
     {
-        // Arrange — a lowercase drive letter and forward slashes, which is how an agent tends to write a
+        // A lowercase drive letter and forward slashes, which is how an agent tends to write a
         // Windows path. GetRelativePath compares case-insensitively on Windows, so the drive letter is not the
         // problem it looks like: being absolute at all is.
         const string solutionDirectory = @"C:\Users\dev\source\repos\app";
         const string entry = "c:/Users/dev/source/repos/app/tests/App.Tests/Foo/BarTests.cs";
 
-        // Act
         string pattern = FilePathList.ToIncludePattern(entry, solutionDirectory);
 
-        // Assert
         pattern.ShouldBe("tests/App.Tests/Foo/BarTests.cs");
     }
 
     [Fact(Skip = "Only Windows has a volume a path can be relative to.", SkipUnless = nameof(OnWindows))]
     public void ToIncludePattern_PathOnAnotherVolume_StaysAbsolute()
     {
-        // Arrange — two volumes have no relative path between them, so GetRelativePath hands the target back
+        // Two volumes have no relative path between them, so GetRelativePath hands the target back
         // unchanged. Nothing better exists: an --include that cannot be relativised cannot be made to match.
 
-        // Act
         string pattern = FilePathList.ToIncludePattern(@"D:\other\src\A.cs", @"C:\repo");
 
-        // Assert
         pattern.ShouldBe("D:/other/src/A.cs");
     }
 
     [Fact(Skip = "Only Windows has drive-relative paths.", SkipUnless = nameof(OnWindows))]
     public void ToIncludePattern_DriveRelativePath_IsUntouched()
     {
-        // Arrange — the reason the test is IsPathFullyQualified rather than IsPathRooted. On Windows
+        // The reason the test is IsPathFullyQualified rather than IsPathRooted. On Windows
         // "/src/Foo.cs" is rooted but drive-relative; it is already the relative form jb wants, and
         // relativising it against the solution directory would turn it into "../src/Foo.cs".
 
-        // Act
         string pattern = FilePathList.ToIncludePattern("/src/Foo.cs", _solutionDirectory);
 
-        // Assert
         pattern.ShouldBe("/src/Foo.cs");
     }
 
     [Fact]
     public void ToIncludePattern_AlreadyRelative_IsUntouched()
     {
-        // Act — the spelling jb documents, arriving as documented.
+        // The spelling jb documents, arriving as documented.
         string pattern = FilePathList.ToIncludePattern("src/A.cs", _solutionDirectory);
 
-        // Assert
         pattern.ShouldBe("src/A.cs");
     }
 
@@ -206,13 +188,11 @@ public sealed class FilePathListTests : IDisposable
     [InlineData("../shared/B.cs", "**/shared/B.cs")]
     public void ToFilterIncludePattern_AnyEntry_IsTheWholePathBelowTheRoot(string entry, string expected)
     {
-        // Arrange — rooted at whatever this platform's root is, so the expected spelling is the same everywhere.
+        // Rooted at whatever this platform's root is, so the expected spelling is the same everywhere.
         string solutionDirectory = Path.Combine(Path.GetPathRoot(_solutionDirectory)!, "repo");
 
-        // Act
         string pattern = FilePathList.ToFilterIncludePattern(entry, solutionDirectory);
 
-        // Assert
         pattern.ShouldBe(expected);
     }
 
@@ -221,48 +201,42 @@ public sealed class FilePathListTests : IDisposable
     [InlineData(@"\\server\share\app\src\A.cs", "**/app/src/A.cs")]
     public void ToFilterIncludePattern_AnAbsoluteWindowsEntry_DropsTheRootAndTurnsTheSlashes(string entry, string expected)
     {
-        // Act — a drive's root ends in a separator and a share's does not, and neither leaves one behind.
+        // A drive's root ends in a separator and a share's does not, and neither leaves one behind.
         string pattern = FilePathList.ToFilterIncludePattern(entry, @"C:\repo");
 
-        // Assert
         pattern.ShouldBe(expected);
     }
 
     [Fact]
     public void ToIncludePattern_PathTheRuntimeRejects_IsKeptVerbatimRatherThanThrowing()
     {
-        // Arrange — an embedded null throws out of the path APIs. Translation runs on the way to jb, so it
+        // An embedded null throws out of the path APIs. Translation runs on the way to jb, so it
         // must leave a malformed entry for the validation that reports it rather than adding a crash.
         string malformed = _solutionDirectory + Path.DirectorySeparatorChar + "\0.cs";
 
-        // Act
         string pattern = FilePathList.ToIncludePattern(malformed, _solutionDirectory);
 
-        // Assert
         pattern.ShouldBe(malformed);
     }
 
     [Fact(Skip = "Only Windows refuses a path past its length limit; elsewhere the entry relativises like any other.", SkipUnless = nameof(OnWindows))]
     public void ToIncludePattern_EntryBeyondTheOsPathLimit_IsKeptRatherThanThrowing()
     {
-        // Arrange — a refusal that arrives as a different exception: Windows maps the length failure to
+        // A refusal that arrives as a different exception: Windows maps the length failure to
         // PathTooLongException, which is an IOException and not an ArgumentException.
         string tooLong = EntryBeyondTheOsPathLimit();
 
-        // Act
         string pattern = FilePathList.ToIncludePattern(tooLong, _solutionDirectory);
 
-        // Assert — handed back verbatim, as an entry it cannot re-spell is.
+        // Handed back verbatim, as an entry it cannot re-spell is.
         pattern.ShouldBe(tooLong);
     }
 
     [Fact]
     public void ResolvesToExistingFile_AbsolutePath_IgnoresTheSolutionDirectory()
     {
-        // Arrange
         string absolute = SolutionFiles.Plant(_solutionDirectory, "src/A.cs");
 
-        // Act & Assert
         FilePathList.ResolvesToExistingFile(absolute, _solutionDirectory).ShouldBeTrue();
         FilePathList.ResolvesToExistingFile("src/A.cs", _solutionDirectory).ShouldBeTrue();
         FilePathList.ResolvesToExistingFile("src/Missing.cs", _solutionDirectory).ShouldBeFalse();
@@ -272,7 +246,7 @@ public sealed class FilePathListTests : IDisposable
     [MemberData(nameof(EntriesTheRuntimeRefuses))]
     public void ResolvesToExistingFile_EntryTheRuntimeRefuses_IsFalseRatherThanThrowing(string refused)
     {
-        // Act & Assert — a refused entry names no file, and this predicate runs before validation has had a
+        // A refused entry names no file, and this predicate runs before validation has had a
         // chance to reject anything, so a throw here would surface as an unexpected error instead of naming
         // the entry.
         FilePathList.ResolvesToExistingFile(refused, _solutionDirectory).ShouldBeFalse();
@@ -281,25 +255,21 @@ public sealed class FilePathListTests : IDisposable
     [Fact(Skip = "Only Windows refuses a path past its length limit; elsewhere the entry resolves like any other.", SkipUnless = nameof(OnWindows))]
     public void ResolvesToExistingFile_EntryPastTheWindowsPathLimit_IsFalseRatherThanThrowing()
     {
-        // Arrange — past the NT path limit rather than the legacy 260-character one, which the runtime does not
+        // Past the NT path limit rather than the legacy 260-character one, which the runtime does not
         // enforce. Windows raises PathTooLongException, an IOException and not an ArgumentException, so it
         // reaches the other catch.
         string tooLong = new('a', 40_000);
 
-        // Act & Assert
         FilePathList.ResolvesToExistingFile(tooLong, _solutionDirectory).ShouldBeFalse();
     }
 
     [Fact]
     public void FindMissing_ReportsTheEntriesThatNameNoFile_AndLeavesTheOthersOut()
     {
-        // Arrange
         SolutionFiles.Plant(_solutionDirectory, "src/A.cs");
 
-        // Act
         List<string> missing = FilePathList.FindMissing(["src/A.cs", "src/Typo.cs"], _solutionDirectory);
 
-        // Assert
         missing.ShouldBe(["src/Typo.cs"]);
     }
 

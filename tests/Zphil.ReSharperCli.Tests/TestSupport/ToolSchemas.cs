@@ -7,9 +7,6 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 ///     Provides readers over an advertised tool's input schema, as a client sees it over a real
 ///     <c>tools/list</c>.
 /// </summary>
-/// <remarks>
-///     One spelling each, so every test that reads the surface walks a schema the same way.
-/// </remarks>
 internal static class ToolSchemas
 {
     /// <summary>Returns the schema of the parameter called <paramref name="propertyName" />.</summary>

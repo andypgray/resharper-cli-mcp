@@ -7,10 +7,6 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 ///     path and a cache home carrying meaning, every optional axis absent unless named, and <c>jb</c> resolved
 ///     by bare name.
 /// </summary>
-/// <remarks>
-///     The one place a test constructs the record, so growing it ripples here rather than through every
-///     service test.
-/// </remarks>
 internal static class Configs
 {
     /// <summary>

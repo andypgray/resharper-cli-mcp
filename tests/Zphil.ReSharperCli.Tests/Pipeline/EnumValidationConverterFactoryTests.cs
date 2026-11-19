@@ -23,13 +23,10 @@ public sealed class EnumValidationConverterFactoryTests
     [InlineData("warning")]
     public void Deserialize_AMemberNameInAnyCase_Binds(string name)
     {
-        // Arrange
         string json = JsonSerializer.Serialize(name);
 
-        // Act
         var result = JsonSerializer.Deserialize<InspectSeverity>(json, Options);
 
-        // Assert
         result.ShouldBe(InspectSeverity.Warning);
     }
 
@@ -40,25 +37,22 @@ public sealed class EnumValidationConverterFactoryTests
     [InlineData("1")]
     public void Deserialize_AStringThatIsNoMemberName_ThrowsNamingItAndTheValidList(string name)
     {
-        // Arrange
         string json = JsonSerializer.Serialize(name);
 
-        // Act
         var ex = Should.Throw<UserErrorException>(() => JsonSerializer.Deserialize<InspectSeverity>(json, Options));
 
-        // Assert — the bad value plus every valid name, so the model self-corrects to a name.
+        // The bad value plus every valid name, so the model self-corrects to a name.
         ex.Message.ShouldBe($"Invalid value \"{name}\" for parameter. Valid values: Suggestion, Warning, Error.");
     }
 
     [Fact]
     public void Deserialize_NonStringToken_ThrowsUserErrorWithValidList()
     {
-        // Act — the advertised schema is "type": "string"; a client sending a raw number is already
+        // The advertised schema is "type": "string"; a client sending a raw number is already
         // violating the contract, so it gets the same valid-values message a bad string would.
         var ex = Should.Throw<UserErrorException>(() =>
             JsonSerializer.Deserialize<InspectSeverity>("1", Options));
 
-        // Assert
         ex.Message.ShouldContain("Suggestion");
         ex.Message.ShouldContain("Warning");
         ex.Message.ShouldContain("Error");

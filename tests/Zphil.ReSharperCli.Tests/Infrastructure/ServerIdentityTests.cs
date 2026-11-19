@@ -20,10 +20,8 @@ public sealed class ServerIdentityTests
     [Fact]
     public void Create_IdentifiesTheServerByNameTitleAndVersion()
     {
-        // Act
         Implementation identity = ServerIdentity.Create();
 
-        // Assert
         identity.Name.ShouldBe("resharper-cli-mcp");
         identity.Title.ShouldBe("ReSharper CLI Tools (unofficial)");
         identity.Version.ShouldBe(ServerVersion.SemVer);
@@ -32,11 +30,10 @@ public sealed class ServerIdentityTests
     [Fact]
     public void Create_ReturnsAFreshInstance()
     {
-        // Act
         Implementation first = ServerIdentity.Create();
         Implementation second = ServerIdentity.Create();
 
-        // Assert — Implementation is mutable, and the harness stands up a second host in this same
+        // Implementation is mutable, and the harness stands up a second host in this same
         // process. A shared instance would let one host's SDK edit the other's handshake.
         first.ShouldNotBeSameAs(second);
     }
@@ -44,10 +41,8 @@ public sealed class ServerIdentityTests
     [Fact]
     public void Create_CarriesThePngIconAsADataUri()
     {
-        // Act
         Icon icon = ServerIdentity.Create().Icons.ShouldHaveSingleItem();
 
-        // Assert
         icon.MimeType.ShouldBe("image/png");
         icon.Sizes.ShouldBe(["128x128"]);
         icon.Source.ShouldStartWith(DataUriPrefix);
@@ -59,14 +54,13 @@ public sealed class ServerIdentityTests
     [Fact]
     public void Create_EmbedsTheRenderCommittedUnderAssets()
     {
-        // Arrange — the render the repository ships, which every other icon site names by path.
+        // The render the repository ships, which every other icon site names by path.
         byte[] committed = File.ReadAllBytes(Path.Combine(RepoRoot.Location, "assets", "icon-128.png"));
 
-        // Act
         string source = ServerIdentity.Create().Icons.ShouldHaveSingleItem().Source;
         byte[] embedded = Convert.FromBase64String(source[DataUriPrefix.Length..]);
 
-        // Assert — the handshake ships the same bytes as the file, so the mark cannot fork between the
+        // The handshake ships the same bytes as the file, so the mark cannot fork between the
         // channel a client renders and the one a directory does.
         embedded.ShouldBe(committed);
     }

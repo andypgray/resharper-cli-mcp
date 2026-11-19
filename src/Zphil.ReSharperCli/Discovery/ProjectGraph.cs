@@ -32,9 +32,8 @@ namespace Zphil.ReSharperCli.Discovery;
 ///         property is given anywhere counts, and so does leaving it unset wherever an assignment may not apply: a
 ///         condition on the assignment, its group, an enclosing <c>Choose</c>, or the import that brought its file
 ///         in, an import that expands to more than one file, and an ancestor file farther up than the nearest of its
-///         name. So a path that names a property
-///         expands to each spelling it can take, and the order in which the files define and use a property does
-///         not matter.
+///         name. So a path that names a property expands to each spelling it can take, and the order in which
+///         the files define and use a property does not matter.
 ///     </para>
 ///     <para>
 ///         An import whose path still needs evaluating is not followed when it starts at a package or toolset
@@ -300,7 +299,9 @@ internal static partial class ProjectGraph
             return ModelReading<ProjectDeclarations>.Of(declarations);
         }
 
-        /// <summary>Determines whether a project file names an SDK, by any of the three spellings MSBuild accepts.</summary>
+        /// <summary>
+        ///     Determines whether a project file names an SDK, by any of the three spellings MSBuild accepts.
+        /// </summary>
         private static bool NamesAnSdk(XDocument document)
         {
             if (document.Root is not { } root) return false;
@@ -433,13 +434,18 @@ internal static partial class ProjectGraph
             return import is null ? null : $"{import.File} imports \"{import.Project}\" from the package folder, which is not read";
         }
 
-        /// <summary>Returns the spellings of <paramref name="import" /> that still need evaluating, and so were not followed.</summary>
+        /// <summary>
+        ///     Returns the spellings of <paramref name="import" /> that still need evaluating, and so were not
+        ///     followed.
+        /// </summary>
         private IEnumerable<string> UnfollowedSpellings(DeclaredImport import)
         {
             return Expand(import.Project, import.FileDirectory).Where(candidate => NeedsEvaluating(candidate) || candidate.IndexOfAny(Wildcards) >= 0);
         }
 
-        /// <summary>Determines whether an import path that still needs evaluating can declare nothing the closure needs.</summary>
+        /// <summary>
+        ///     Determines whether an import path that still needs evaluating can declare nothing the closure needs.
+        /// </summary>
         private static bool IsOutOfReach(string candidate, bool declaredOnTheWalk)
         {
             bool outOfTree = StartsAtAny(candidate, [PackageRoot, .. ToolsetRoots]);

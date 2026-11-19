@@ -28,16 +28,14 @@ public sealed class InspectReportDocumentTests
     [InlineData("da-DK")]
     public void Compose_CarriesTheProvenanceARunCannotBeReconstructedWithout(string culture)
     {
-        // Arrange — a report is read minutes or days later, often by an agent that did not make the call, and
+        // A report is read minutes or days later, often by an agent that did not make the call, and
         // the formatter's own header says only how many issues there were. The header reads the same under
         // every culture: th-TH counts years in the Buddhist calendar, and da-DK separates the time with '.'.
         using var scope = new CultureScope(culture);
 
-        // Act
         string document = InspectReportDocument.Compose(
             FullListing, "/repo/App.slnx", "SUGGESTION", ["src/**/*.cs"], GeneratedAt);
 
-        // Assert
         document.ShouldStartWith("# ReSharper inspection report\n");
         document.ShouldContain("- Solution: /repo/App.slnx");
         document.ShouldContain("- Minimum severity: SUGGESTION");
@@ -49,23 +47,20 @@ public sealed class InspectReportDocumentTests
     [MemberData(nameof(UnscopedRuns))]
     public void Compose_AnUnscopedRun_SaysSoRatherThanLeavingTheLineBlank(string[]? scope)
     {
-        // Act — "no scope" and "scope I failed to record" read identically on an empty value.
+        // "no scope" and "scope I failed to record" read identically on an empty value.
         string document = InspectReportDocument.Compose(FullListing, "/repo/App.slnx", "WARNING", scope!, GeneratedAt);
 
-        // Assert
         document.ShouldContain("- Scope: whole solution");
     }
 
     [Fact]
     public void Compose_AppendsTheFullListingUnmodified()
     {
-        // Arrange — at High, which is where a solution-wide response lands, these two would collapse to one
+        // At High, which is where a solution-wide response lands, these two would collapse to one
         // line carrying one example message. The Full listing keeps both, byte for byte.
 
-        // Act
         string document = InspectReportDocument.Compose(FullListing, "/repo/App.slnx", "WARNING", null, GeneratedAt);
 
-        // Assert
         document.ShouldContain("Method is never used");
         document.ShouldContain("Property is never used");
         document.ShouldEndWith(FullListing);
@@ -74,12 +69,10 @@ public sealed class InspectReportDocumentTests
     [Fact]
     public void Compose_UsesNewlineOnlyLineEndings()
     {
-        // Arrange — matching the formatter it wraps, so the artifact is byte-stable across platforms.
+        // Newline-only, matching the formatter it wraps, so the artifact is byte-stable across platforms.
 
-        // Act
         string document = InspectReportDocument.Compose(FullListing, "/repo/App.slnx", "WARNING", null, GeneratedAt);
 
-        // Assert
         document.ShouldNotContain("\r");
     }
 }

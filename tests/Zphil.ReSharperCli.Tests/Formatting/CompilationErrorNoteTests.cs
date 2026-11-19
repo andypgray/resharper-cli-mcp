@@ -24,7 +24,7 @@ public sealed class CompilationErrorNoteTests
     [Fact]
     public void For_CompilationErrors_LeadsWithTheBuildAndGatesTheResetOnIt()
     {
-        // Arrange — the symptom as it arrives: a resolution failure and its knock-on ambiguity, in a file the
+        // The symptom as it arrives: a resolution failure and its knock-on ambiguity, in a file the
         // author never touched, beside an ordinary warning. The rule id carries the leading dot jb's SARIF
         // gives it.
         List<InspectIssue> issues = Issues(
@@ -32,10 +32,9 @@ public sealed class CompilationErrorNoteTests
             (".CSharpErrors", "Ambiguous invocation: Path.GetFileName"),
             ("RedundantUsingDirective", "Using directive is not required"));
 
-        // Act
         string note = CompilationErrorNote.For(issues, CacheHome, JbVersion);
 
-        // Assert — the exact text, because the text is the feature. The cure's tool name and the guide's URI
+        // The exact text, because the text is the feature. The cure's tool name and the guide's URI
         // are interpolated from their owners, pinning that the note routes to names that exist.
         note.ShouldBe(
             "NOTE: 2 of these issue(s) are compilation errors (`.CSharpErrors`). Build the solution first: on "
@@ -51,11 +50,8 @@ public sealed class CompilationErrorNoteTests
     [Fact]
     public void For_CompilationErrorsSurvivingTheBuild_OffersTheJbUpdateBeforeTheReset()
     {
-        // A jb older than the project's C# version reports the newer syntax as compilation errors that a clean
-        // build does not, which is the same signature a stale index gives. A reset cannot cure it and costs a
-        // cold analysis, so the update is named first, with the version an agent compares against, and the
-        // reset is left as the other branch. The cure is to update the jb that ran, which the locator may have
-        // found on PATH rather than as the global tool, so the global-tool command is offered as one case of it.
+        // The jb that ran may have come from PATH rather than the global tool, so the global-tool command is
+        // offered as one case of the update.
         string note = NoteForOneError();
 
         note.ShouldContainInOrder("If the build succeeds", $"jb ({JbVersion}) predates", "update it (as a global tool, ",
@@ -79,12 +75,9 @@ public sealed class CompilationErrorNoteTests
     [Fact]
     public void For_CompilationErrors_NamesTheNeverRestoredOriginFirstAndGatesTheResetOnTheBuild()
     {
-        // On a checkout that was never built the compilation errors are real, often most of the findings,
-        // and an unconditional reset there drops the generation, blocks seeding from a sibling, and buys a
-        // cold rebuild on top of the build that was needed anyway. These are the properties of the text a
-        // future edit must keep: the cheap branch is named with its mechanism and comes first; the reset is
-        // gated on the discriminator's answer rather than arriving as an imperative; and the cold analysis it
-        // costs is stated rather than left for the caller to discover on the next call.
+        // An unconditional reset on a never-built checkout is the expensive wrong move, so the text must keep
+        // these properties: the cheap branch is named with its mechanism and comes first, the reset is gated
+        // on the build's answer, and the cold analysis it costs is stated.
         string note = NoteForOneError();
 
         note.ShouldContain("never built or never restored, every unrestored package reference reports here");
@@ -101,7 +94,7 @@ public sealed class CompilationErrorNoteTests
         // the next edit spends it.
         string note = NoteForOneError();
 
-        // Assert — the cache home and the jb version are the caller's, so measure the note without them.
+        // The cache home and the jb version are the caller's, so measure the note without them.
         (note.Length - CacheHome.Length - JbVersion.Length).ShouldBeLessThanOrEqualTo(650);
     }
 
@@ -126,10 +119,9 @@ public sealed class CompilationErrorNoteTests
     [InlineData("CSharpErrors.Global")] // a suffixed id is a different rule
     public void For_ARuleOtherThanTheErrorRule_SaysNothing(string ruleId)
     {
-        // Arrange
         List<InspectIssue> issues = Issues((ruleId, "an ordinary finding"));
 
-        // Act & Assert — empty rather than blank, so the banner concatenation adds no separator either.
+        // Empty rather than blank, so the banner concatenation adds no separator either.
         CompilationErrorNote.For(issues, CacheHome, JbVersion).ShouldBeEmpty();
     }
 
@@ -142,18 +134,15 @@ public sealed class CompilationErrorNoteTests
     [Fact]
     public void For_TheUndottedSpellingOfTheRule_StillFires()
     {
-        // Arrange — nothing documents jb's leading dot, so the note matches the bare id too rather than
-        // going silent if a release ever drops it.
         List<InspectIssue> issues = Issues(("CSharpErrors", "Cannot resolve symbol 'DllPath'"));
 
-        // Act & Assert
         CompilationErrorNote.For(issues, CacheHome, JbVersion).ShouldStartWith("NOTE: 1 of these issue(s)");
     }
 
     [Fact]
     public void For_EndsWithABlankLine_SoItReadsAsAPreamble()
     {
-        // Assert — the same separator ConfigWarningBanner uses, so the two concatenate into one preamble
+        // The same separator ConfigWarningBanner uses, so the two concatenate into one preamble
         // block rather than running into each other or into the body.
         List<InspectIssue> issues = Issues((".CSharpErrors", "Cannot resolve symbol 'DllPath'"));
 

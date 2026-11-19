@@ -35,13 +35,10 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_GenerationsDropped_ListsThemAndWarnsTheNextCallIsCold()
     {
-        // Arrange
         CacheResetOutcome outcome = new(SolutionPath, CacheHome, ["_App.123.00", "_App.123.01"], [], []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(
             $"Dropped 2 ReSharper cache generation(s) for \"{SolutionPath}\" under \"{CacheHome}\":\n"
             + "  - _App.123.00\n"
@@ -52,15 +49,13 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_GenerationsDroppedForARemovedCheckout_SaysNothingRebuildsThem()
     {
-        // Arrange — the reclaim. The cold-cost warning is the one line that would be false here: there is no
+        // The reclaim. The cold-cost warning is the one line that would be false here: there is no
         // checkout at that path to make the next call, and a caller told to expect a slow rebuild would be
         // waiting for a run that cannot happen.
         CacheResetOutcome outcome = new(SolutionPath, CacheHome, ["_App.123.00"], [], [], false);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(
             $"Dropped 1 ReSharper cache generation(s) for \"{SolutionPath}\" under \"{CacheHome}\":\n"
             + "  - _App.123.00\n"
@@ -70,42 +65,35 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_NothingCachedForARemovedCheckout_StopsAtNothingToDrop()
     {
-        // Arrange — a path guessed at, or one already reclaimed. The ordinary wording closes by saying the
+        // A path guessed at, or one already reclaimed. The ordinary wording closes by saying the
         // next call builds the cache from cold anyway, which is a claim about a call nobody can make.
         CacheResetOutcome outcome = new(SolutionPath, CacheHome, [], [], [], false);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(NothingFoundForARemovedCheckout);
     }
 
     [Fact]
     public void Format_NothingCached_SaysSoWithoutPromisingAnythingChanged()
     {
-        // Arrange
         CacheResetOutcome outcome = new(SolutionPath, CacheHome, [], [], []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(NothingFound);
     }
 
     [Fact]
     public void Format_EverythingFailedToDelete_DoesNotClaimTheNextCallIsCold()
     {
-        // Arrange — the cache is still there and still warm. Telling the caller to expect a slow rebuild would
+        // The cache is still there and still warm. Telling the caller to expect a slow rebuild would
         // send them to wait out a cold run that is not going to happen.
         CacheResetOutcome outcome = new(
             SolutionPath, CacheHome, [], [], [new CacheResetFailure("_App.123.00", "The process cannot access the file.")]);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldNotContain("rebuilds the cache from cold");
         result.ShouldBe(
             "Could not drop 1 generation(s):\n"
@@ -117,29 +105,24 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_AReasonSpanningLines_FlattensItOntoItsOneListItem()
     {
-        // Arrange — the reason is whatever the filesystem said, carried raw in the outcome; some of its
+        // The reason is whatever the filesystem said, carried raw in the outcome; some of its
         // messages span lines, and a failure's list item must not spill into the report as body text.
         CacheResetOutcome outcome = new(
             SolutionPath, CacheHome, [], [], [new CacheResetFailure("_App.123.00", "The process\r\ncannot access the file.")]);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldContain("  - _App.123.00: The process cannot access the file.");
     }
 
     [Fact]
     public void Format_PartialSuccess_ReportsBothHalves()
     {
-        // Arrange
         CacheResetOutcome outcome = new(
             SolutionPath, CacheHome, ["_App.123.00"], [], [new CacheResetFailure("_App.123.01", "Access to the path is denied.")]);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(
             $"Dropped 1 ReSharper cache generation(s) for \"{SolutionPath}\" under \"{CacheHome}\":\n"
             + "  - _App.123.00\n"
@@ -153,14 +136,13 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_AGenerationLeftAlone_NamesItAndWhyItIsStillThere()
     {
-        // Arrange — a second checkout's cache, sharing the solution file name. A caller looking at the cache
+        // A second checkout's cache, sharing the solution file name. A caller looking at the cache
         // home afterwards sees a directory that was not dropped, so the report has to account for it.
         CacheResetOutcome outcome = new(SolutionPath, CacheHome, ["_App.123.00"], [LiveNeighbour], []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert — and no reclaim hint, because there is nothing here to reclaim.
+        // No reclaim hint follows, because there is nothing here to reclaim.
         result.ShouldBe(
             $"Dropped 1 ReSharper cache generation(s) for \"{SolutionPath}\" under \"{CacheHome}\":\n"
             + "  - _App.123.00\n"
@@ -172,7 +154,7 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_AGenerationWarmedForAPathThatIsGone_SaysSoAndNamesTheReclaim()
     {
-        // Arrange — the case the attribution exists for. A directory name cannot say whose it is, because the
+        // The case the attribution exists for. A directory name cannot say whose it is, because the
         // hash jb names it by is one-way, so without the recorded path this reads as another live checkout's
         // cache and is left alone for ever.
         CacheResetOutcome outcome = new(
@@ -182,10 +164,8 @@ public sealed class CacheResetFormatterTests
             [new LeftAloneGeneration("_App.999.00", LeftAloneAttribution.CheckoutGone, "/gone/App.sln")],
             []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(
             NothingFound + "\n"
                          + LeftOneAlone + "\n"
@@ -196,15 +176,14 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_AGenerationWarmedBeforePathsWereRecorded_SaysThatRatherThanGuessing()
     {
-        // Arrange — a marker left by a build that recorded no path. The next clean run against that
+        // A marker left by a build that recorded no path. The next clean run against that
         // generation rewrites it, so this shape is temporary and says nothing more than it can.
         CacheResetOutcome outcome = new(
             SolutionPath, CacheHome, [], [new LeftAloneGeneration("_App.999.00", LeftAloneAttribution.PathNotRecorded)], []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert — the hint appears: this server cannot name the checkout, and the caller might.
+        // The hint appears: this server cannot name the checkout, and the caller might.
         result.ShouldBe(
             NothingFound + "\n"
                          + LeftOneAlone + "\n"
@@ -215,15 +194,13 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_AGenerationNoSuccessfulRunEverStamped_SaysThereIsNoRunOnRecord()
     {
-        // Arrange — a run killed at the cap, or a jb started outside this server's queue. Kept apart from the
+        // A run killed at the cap, or a jb started outside this server's queue. Kept apart from the
         // shape above because that one fixes itself and this one does not.
         CacheResetOutcome outcome = new(
             SolutionPath, CacheHome, [], [new LeftAloneGeneration("_App.999.00", LeftAloneAttribution.NoRunOnRecord)], []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(
             NothingFound + "\n"
                          + LeftOneAlone + "\n"
@@ -234,7 +211,7 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_EveryNeighbourStillInUse_LeavesTheReclaimHintOut()
     {
-        // Arrange — two live checkouts beside this one, which is the ordinary shared cache home. A cure
+        // Two live checkouts beside this one, which is the ordinary shared cache home. A cure
         // printed under every report is one that stops being read by the time it matters.
         CacheResetOutcome outcome = new(
             SolutionPath,
@@ -243,10 +220,8 @@ public sealed class CacheResetFormatterTests
             [LiveNeighbour, new LeftAloneGeneration("_App.888.00", LeftAloneAttribution.CheckoutPresent, "/repo3/App.sln")],
             []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldNotContain(ReclaimHint);
         result.ShouldEndWith("  - _App.888.00: last warmed for \"/repo3/App.sln\"");
     }
@@ -254,14 +229,12 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_OnlyAnotherCheckoutsGeneration_SaysNothingOfOursWasFoundRatherThanNothingAtAll()
     {
-        // Arrange — nothing was deleted and the cache home is not empty. Reporting only the first half
+        // Nothing was deleted and the cache home is not empty. Reporting only the first half
         // would read as a tool that could not see what the caller can.
         CacheResetOutcome outcome = new(SolutionPath, CacheHome, [], [LiveNeighbour], []);
 
-        // Act
         string result = CacheResetFormatter.Format(outcome);
 
-        // Assert
         result.ShouldBe(
             NothingFound + "\n"
                          + LeftOneAlone + "\n"

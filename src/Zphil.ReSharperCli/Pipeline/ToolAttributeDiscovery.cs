@@ -12,10 +12,6 @@ internal static class ToolAttributeDiscovery
     ///     Returns every <see cref="McpServerToolAttribute" />-annotated method on
     ///     <see cref="McpServerToolTypeAttribute" />-annotated classes.
     /// </summary>
-    /// <remarks>
-    ///     The one place the rule for which methods are tools is decided, so everything that needs the tool set
-    ///     applies the same rule.
-    /// </remarks>
     internal static IEnumerable<MethodInfo> GetToolMethods()
     {
         return typeof(ToolAttributeDiscovery).Assembly

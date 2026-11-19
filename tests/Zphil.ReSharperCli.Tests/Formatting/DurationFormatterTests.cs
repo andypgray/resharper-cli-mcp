@@ -14,10 +14,8 @@ public sealed class DurationFormatterTests
     [InlineData(600, "10 minutes")]
     public void Format_WholeUnits_RendersThemWithCorrectPluralization(int seconds, string expected)
     {
-        // Act
         string formatted = DurationFormatter.Format(TimeSpan.FromSeconds(seconds));
 
-        // Assert
         formatted.ShouldBe(expected);
     }
 

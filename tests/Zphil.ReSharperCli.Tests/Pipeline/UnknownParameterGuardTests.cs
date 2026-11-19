@@ -31,21 +31,20 @@ public sealed class UnknownParameterGuardTests(AdvertisedToolsFixture advertised
     [InlineData("Files")]
     public void Validate_KeyThatBindsNothingOnCleanup_NamesItAndTheValidList(string key)
     {
-        // Act — the keys a model reaches for instead of the real "files" parameter, and its wrong-case twin:
+        // The keys a model reaches for instead of the real "files" parameter, and its wrong-case twin:
         // the SDK binds each argument by its parameter's exact name, so a casing slip binds nothing either. Each
         // call also omits the required "files", so these rows pin that an unknown key is reported first.
         string? message = UnknownParameterGuard.Validate(
             ShouldAdvertiseTool("resharper_cleanup"),
             new Dictionary<string, JsonElement> { [key] = DummyValue });
 
-        // Assert
         message.ShouldBe($"Unknown parameter \"{key}\" on \"resharper_cleanup\". Valid: files, profile, solutionPath.");
     }
 
     [Fact]
     public void Validate_KnownKeysOnInspect_ReturnsNull()
     {
-        // Act — a representative subset of resharper_inspect's real parameters.
+        // A representative subset of resharper_inspect's real parameters.
         string? message = UnknownParameterGuard.Validate(
             ShouldAdvertiseTool("resharper_inspect"),
             new Dictionary<string, JsonElement>
@@ -55,7 +54,6 @@ public sealed class UnknownParameterGuardTests(AdvertisedToolsFixture advertised
                 ["severity"] = DummyValue
             });
 
-        // Assert
         message.ShouldBeNull();
     }
 
@@ -77,24 +75,21 @@ public sealed class UnknownParameterGuardTests(AdvertisedToolsFixture advertised
     [MemberData(nameof(CleanupKeysWithoutFiles))]
     public void Validate_CleanupWithoutFiles_NamesTheMissingKeyAndTheValidList(string[]? keys)
     {
-        // Act
         string? message = UnknownParameterGuard.Validate(
             ShouldAdvertiseTool("resharper_cleanup"),
             keys?.ToDictionary(key => key, _ => DummyValue));
 
-        // Assert
         message.ShouldBe("Missing required parameter \"files\" on \"resharper_cleanup\". Valid: files, profile, solutionPath.");
     }
 
     [Fact]
     public void Validate_RequiredKeyPresentWithNullValue_ReturnsNull()
     {
-        // Act — the key is present, so the tool's own empty-list error answers it, not the guard.
+        // The key is present, so the tool's own empty-list error answers it, not the guard.
         string? message = UnknownParameterGuard.Validate(
             ShouldAdvertiseTool("resharper_cleanup"),
             new Dictionary<string, JsonElement> { ["files"] = DummyValue });
 
-        // Assert
         message.ShouldBeNull();
     }
 

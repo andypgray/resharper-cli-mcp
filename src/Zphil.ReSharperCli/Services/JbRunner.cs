@@ -157,9 +157,8 @@ internal sealed class JbRunner(
             // whole queue wait and then its own full run, which is strictly worse than never pre-warming.
             using IDisposable foreground = runYield.EnterForeground();
 
-            // Timed here rather than read back from the lock: the run line reports what this call waited,
-            // including the reclaim above (standing a pre-warm down costs the reap of a killed jb tree) and the
-            // slot wait below.
+            // Timed here rather than read back from the lock: the run line reports what this call waited, the
+            // slot wait included, which is where standing a pre-warm down costs the reap of its killed jb tree.
             var queued = Stopwatch.StartNew();
 
             // The claim, the slot and the lease are scoped inside this try so all three are released before the

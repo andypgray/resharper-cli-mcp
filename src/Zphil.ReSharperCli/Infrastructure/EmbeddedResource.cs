@@ -6,10 +6,6 @@ namespace Zphil.ReSharperCli.Infrastructure;
 ///     Reads a resource embedded in this assembly by its manifest name, the assembly-qualified logical name
 ///     such as <c>Zphil.ReSharperCli.server-instructions.md</c>, as text or as bytes.
 /// </summary>
-/// <remarks>
-///     The one reader for every file the assembly ships, so a renamed file or drifted resource id fails loudly
-///     and identically wherever it is read.
-/// </remarks>
 internal static class EmbeddedResource
 {
     /// <summary>

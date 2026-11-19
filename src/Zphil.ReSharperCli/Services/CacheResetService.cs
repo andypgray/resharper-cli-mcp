@@ -150,7 +150,7 @@ internal sealed class CacheResetService(
 
         // Read inside the lock with the enumeration it describes, so no run can stamp a marker between the
         // two and leave the report attributing a generation to a path it no longer names — and only when
-        // there is a neighbour to attribute, since the sweep reads every marker under a cache home shared by
+        // there is a neighbour to attribute, since that read opens every marker under a cache home shared by
         // every solution on the machine.
         Dictionary<string, string?> recordedPaths = generations.Neighbours.Count > 0
             ? JbWarmMarker.FindRecordedSolutionPaths(config.CacheHome, logger)

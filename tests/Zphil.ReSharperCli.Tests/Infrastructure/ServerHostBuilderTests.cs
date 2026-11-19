@@ -11,10 +11,9 @@ public sealed class ServerHostBuilderTests
     [Fact]
     public void Create_AddsNoConfigurationSource_SoNothingWatchesTheWorkingDirectory()
     {
-        // Act
         HostApplicationBuilder builder = ServerHostBuilder.Create();
 
-        // Assert — the default builder's settings files are each a reload-on-change watch over the working
+        // The default builder's settings files are each a reload-on-change watch over the working
         // directory. The one source left is the empty store ConfigurationManager's constructor adds for its
         // indexer, so nothing is read from a file, the environment or the command line.
         List<string> sources = builder.Configuration.Sources.Select(Describe).ToList();

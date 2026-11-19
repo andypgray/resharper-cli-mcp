@@ -54,15 +54,13 @@ public sealed class InspectScopeNoteTests
     [Fact]
     public void For_MoreMissingEntriesThanTheCap_ListsTenThenCountsTheRest()
     {
-        // Arrange — this is a prefix competing with findings for one budget, so it collapses the way the
+        // This is a prefix competing with findings for one budget, so it collapses the way the
         // issue listing does. Cleanup's unbounded list is the deliberate divergence: there the call failed
         // and the message is the whole response.
         string[] missing = [.. Enumerable.Range(0, 14).Select(i => $"src/Missing{i:D2}.cs")];
 
-        // Act
         string note = InspectScopeNote.For(missing, 14, Root);
 
-        // Assert
         note.ShouldStartWith("NOTE: 14 of the 14 files entry(s) named no file");
         note.ShouldContain("\"src/Missing00.cs\"");
         note.ShouldContain("\"src/Missing09.cs\"");

@@ -33,20 +33,17 @@ public sealed class StringArrayCoercerFactoryTests
     [Fact]
     public void Deserialize_PlainArray_ReturnsArray()
     {
-        // Act — the canonical, well-formed input shape.
+        // The canonical, well-formed input shape.
         string[] result = JsonSerializer.Deserialize<string[]>("""["A","B"]""", Options)!;
 
-        // Assert
         result.ShouldBe(["A", "B"]);
     }
 
     [Fact]
     public void Deserialize_EmptyArray_ReturnsEmpty()
     {
-        // Act
         string[] result = JsonSerializer.Deserialize<string[]>("[]", Options)!;
 
-        // Assert
         result.ShouldBeEmpty();
     }
 
@@ -54,13 +51,11 @@ public sealed class StringArrayCoercerFactoryTests
     [MemberData(nameof(StringifiedArrays))]
     public void Deserialize_StringHoldingAJsonStringArray_UnwrapsToThatArray(string inner, string[] expected)
     {
-        // Arrange — outer JSON is a string whose contents are themselves a JSON array.
+        // Outer JSON is a string whose contents are themselves a JSON array.
         string json = JsonSerializer.Serialize(inner);
 
-        // Act
         string[] result = JsonSerializer.Deserialize<string[]>(json, Options)!;
 
-        // Assert
         result.ShouldBe(expected);
     }
 
@@ -79,13 +74,10 @@ public sealed class StringArrayCoercerFactoryTests
     [InlineData("""["A",null]""")]
     public void Deserialize_StringThatIsNotAJsonStringArray_CoercesToThatOneElement(string value)
     {
-        // Arrange
         string json = JsonSerializer.Serialize(value);
 
-        // Act
         string[] result = JsonSerializer.Deserialize<string[]>(json, Options)!;
 
-        // Assert
         result.ShouldBe([value]);
     }
 
@@ -95,10 +87,9 @@ public sealed class StringArrayCoercerFactoryTests
     [InlineData("true", "True")]
     public void Deserialize_TopLevelTokenThatIsNoStringOrArray_ThrowsUserErrorNamingItsKind(string json, string kind)
     {
-        // Act
         var ex = Should.Throw<UserErrorException>(() => JsonSerializer.Deserialize<string[]>(json, Options));
 
-        // Assert — the message names the offending token kind so the model can self-correct.
+        // The message names the offending token kind so the model can self-correct.
         ex.Message.ShouldBe($"Expected a JSON array of strings (e.g. [\"X\",\"Y\"]); got {kind}.");
     }
 
@@ -109,17 +100,15 @@ public sealed class StringArrayCoercerFactoryTests
     [InlineData("""["A",null]""", "Null")]
     public void Deserialize_ArrayWithANonStringElement_ThrowsUserErrorNamingItsKind(string json, string kind)
     {
-        // Act
         var ex = Should.Throw<UserErrorException>(() => JsonSerializer.Deserialize<string[]>(json, Options));
 
-        // Assert
         ex.Message.ShouldBe($"Expected a JSON array of strings; got element of type {kind}.");
     }
 
     [Fact]
     public void Deserialize_UnclosedArray_ThrowsJsonException()
     {
-        // Act — STJ's outer parser rejects truncated JSON before it ever reaches the converter, but the
+        // STJ's outer parser rejects truncated JSON before it ever reaches the converter, but the
         // end-of-input throw inside ReadArray keeps the converter safe if it is ever handed a primed
         // Utf8JsonReader.
         Should.Throw<JsonException>(() =>

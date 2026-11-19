@@ -13,7 +13,9 @@ namespace Zphil.ReSharperCli.Tests.Documentation;
 /// </remarks>
 public sealed class RestoreLockSiteTests
 {
-    /// <summary>The literal Scorecard's XML unmarshalling accepts; a <c>$(Property)</c> reference forfeits the credit.</summary>
+    /// <summary>
+    ///     The literal Scorecard's XML unmarshalling accepts; a <c>$(Property)</c> reference forfeits the credit.
+    /// </summary>
     private const string Declaration = "<RestoreLockedMode>true</RestoreLockedMode>";
 
     /// <summary>A floor on the committed projects, which are at least src, tests, and the contract fixture.</summary>
@@ -22,12 +24,11 @@ public sealed class RestoreLockSiteTests
     [Fact]
     public void EveryCommittedProject_DeclaresRestoreLockedMode()
     {
-        // Arrange
         // Committed ones only: build output holds copies of the fixture project, and counting those would let
         // a real omission hide behind a stale copy that still had the property.
         IReadOnlyList<string> projects = RepoRoot.EnumerateCommitted("*.csproj");
 
-        // Assert — the count first, so a broken exclusion cannot pass this test by leaving nothing to check.
+        // The count first, so a broken exclusion cannot pass this test by leaving nothing to check.
         projects.Count.ShouldBeGreaterThanOrEqualTo(
             KnownProjectCount,
             $"Expected at least {KnownProjectCount} csproj files under {RepoRoot.Location}; finding fewer "

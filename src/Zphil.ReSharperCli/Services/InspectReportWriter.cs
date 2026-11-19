@@ -106,7 +106,9 @@ internal sealed class InspectReportWriter(string rootDirectory, ILogger<InspectR
         return $"{solutionName}-inspect-{suffix}.md";
     }
 
-    /// <summary>Restricts the directory to its owner where the platform has Unix file modes, and does nothing elsewhere.</summary>
+    /// <summary>
+    ///     Restricts the directory to its owner where the platform has Unix file modes, and does nothing elsewhere.
+    /// </summary>
     private static void RestrictToOwner(string directory)
     {
         if (OperatingSystem.IsWindows()) return;

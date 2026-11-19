@@ -51,13 +51,10 @@ public sealed class VersionSiteTests
     [InlineData("mcpb/manifest.json", "/version", McpbRationale)]
     public void ManifestVersionField_MatchesTheCsprojVersion(string manifestPath, string jsonPointer, string because)
     {
-        // Arrange
         string declaredVersion = ShouldDeclareCsprojVersion();
 
-        // Act
         string? version = RepoManifest.ReadString(manifestPath, jsonPointer);
 
-        // Assert
         version.ShouldBe(declaredVersion, because);
     }
 
@@ -67,15 +64,12 @@ public sealed class VersionSiteTests
     [InlineData("gemini-extension.json")]
     public void DnxLauncher_PinsThePackageToTheCsprojVersion(string manifestPath)
     {
-        // Arrange
         string declaredVersion = ShouldDeclareCsprojVersion();
         JsonElement servers = RepoManifest.Read(manifestPath, "/mcpServers");
 
-        // Act
         string? pinnedArgument = LauncherArguments(servers)
             .FirstOrDefault(argument => argument.StartsWith(PinPrefix, StringComparison.Ordinal));
 
-        // Assert
         string pin = pinnedArgument.ShouldNotBeNull(
             $"{manifestPath} must name the package as '{PinPrefix}<version>' in a launcher's args. A bare "
             + $"'{PackageId}' resolves whatever NuGet holds at launch time, so the commit a user installs "
@@ -95,10 +89,8 @@ public sealed class VersionSiteTests
     [Fact]
     public void RootAgentPluginManifest_DeclaresNoVersion()
     {
-        // Act
         bool declaresVersion = RepoManifest.Has("plugin.json", "/version");
 
-        // Assert
         declaresVersion.ShouldBeFalse(
             "The root plugin.json is deliberately not a version site: its launcher lives in mcp.json, "
             + "which is pinned. A version here would drift silently, since nothing installs from it.");

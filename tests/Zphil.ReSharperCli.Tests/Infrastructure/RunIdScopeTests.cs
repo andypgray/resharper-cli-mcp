@@ -14,11 +14,10 @@ public sealed class RunIdScopeTests
     [Fact]
     public void RunId_Increments_AndStaysFourDigitsWide()
     {
-        // Act
         string first = RunIdScope.Next();
         string second = RunIdScope.Next();
 
-        // Assert — monotonic and fixed-width, which is all the contract promises: SessionId separates processes,
+        // Monotonic and padded to four digits, which is all the contract promises: SessionId separates processes,
         // so this only has to separate work inside one, and be readable in a column. Increasing, not adjacent:
         // every tool call in the parallel run draws from the same counter, so another can land between these.
         first.Length.ShouldBe(4);

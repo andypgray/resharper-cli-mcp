@@ -24,7 +24,7 @@ public sealed class SolutionModelTests : IDisposable
     [Fact]
     public void ReadProjects_Sln_ListsProjectsAndSkipsSolutionFolders()
     {
-        // Arrange — a solution folder is a Project line too, with its name where a project's path would be.
+        // A solution folder is a Project line too, with its name where a project's path would be.
         string solution = SolutionFiles.Plant(
             _root,
             "App.sln",
@@ -38,10 +38,9 @@ public sealed class SolutionModelTests : IDisposable
             EndProject
             """);
 
-        // Act
         ModelReading<IReadOnlyList<SolutionProject>> reading = SolutionModel.ReadProjects(solution);
 
-        // Assert — the spelling is kept as written, because a filter repeats it.
+        // The spelling is kept as written, because a filter repeats it.
         reading.ShouldHaveValue().ShouldBe(
         [
             new SolutionProject(@"src\A\A.csproj", Path.Combine(_root, "src", "A", "A.csproj")),
@@ -52,7 +51,6 @@ public sealed class SolutionModelTests : IDisposable
     [Fact]
     public void ReadProjects_SlnxWithNestedFolders_ListsEveryProjectInOrder()
     {
-        // Arrange
         string solution = SolutionFiles.Plant(
             _root,
             "App.slnx",
@@ -68,10 +66,8 @@ public sealed class SolutionModelTests : IDisposable
             </Solution>
             """);
 
-        // Act
         ModelReading<IReadOnlyList<SolutionProject>> reading = SolutionModel.ReadProjects(solution);
 
-        // Assert
         reading.ShouldHaveValue().Select(project => project.Spelling).ShouldBe(["src/A/A.csproj", "src/inner/B/B.csproj", "C/C.csproj"]);
     }
 
@@ -82,13 +78,10 @@ public sealed class SolutionModelTests : IDisposable
     [InlineData("App.slnf", "{}", "App.slnf is neither a .sln nor a .slnx")]
     public void ReadProjects_UnusableSolution_DeclinesWithAReason(string fileName, string content, string reason)
     {
-        // Arrange
         string solution = SolutionFiles.Plant(_root, fileName, content);
 
-        // Act
         ModelReading<IReadOnlyList<SolutionProject>> reading = SolutionModel.ReadProjects(solution);
 
-        // Assert
         reading.ShouldHaveDeclined().ShouldStartWith(reason);
     }
 }

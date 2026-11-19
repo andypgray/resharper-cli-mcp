@@ -235,17 +235,16 @@ public sealed class ProgressSinkIntegrationTests
     [Fact]
     public async Task CallTool_AClientThatWantsNoProgress_GetsAnUnchangedResultAndAnUnchangedSchema()
     {
-        // Arrange — a call with no progress token still runs, and the parameter that carries the channel stays
+        // A call with no progress token still runs, and the parameter that carries the channel stays
         // out of the advertised schema. A tool that started advertising it would be asking a model to pass one.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         harness.Environment.PlantSolution("App.slnx");
         RouteStreamingJb(harness.ProcessRunner, Task.CompletedTask);
 
-        // Act
         IList<McpClientTool> tools = await harness.Client.ListToolsAsync(cancellationToken: Ct);
         CallToolResult result = await harness.Client.CallToolAsync(ResharperTools.InspectToolName, cancellationToken: Ct);
 
-        // Assert — both names the parameter could carry, so a rename cannot silently start advertising it and
+        // Both names the parameter could carry, so a rename cannot silently start advertising it and
         // leave a pin passing on a name it no longer uses.
         result.ShouldHaveSucceeded();
         harness.Logs.Warnings.ShouldBeEmpty();
@@ -262,7 +261,7 @@ public sealed class ProgressSinkIntegrationTests
     [Fact]
     public async Task PreWarm_ReportsNothing_BecauseNobodyIsWaitingOnIt()
     {
-        // Arrange — the pre-warm's contract is that it can neither delay nor fail nor report through a call.
+        // The pre-warm's contract is that it can neither delay nor fail nor report through a call.
         // It runs on the connection, not on a tools/call, so it has no progress token to report against and
         // must never be handed a line observer either.
         List<Action<string>?> observers = [];
@@ -275,10 +274,9 @@ public sealed class ProgressSinkIntegrationTests
                 RouteRecordingJb(processRunner, observers);
             });
 
-        // Act
         await harness.Warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — a run happened, and no run in it was watched.
+        // A run happened, and no run in it was watched.
         harness.Warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         observers.ShouldNotBeEmpty();
         observers.ShouldAllBe(observer => observer == null);

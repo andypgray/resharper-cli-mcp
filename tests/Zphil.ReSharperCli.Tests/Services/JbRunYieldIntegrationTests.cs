@@ -70,16 +70,16 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task ForegroundRun_ArrivingDuringAPreWarm_ReclaimsTheCacheGeneration()
     {
-        // Arrange — a pre-warm holding the lease and mid-analysis.
+        // A pre-warm holding the lease and mid-analysis.
         Task<SpeculativeRunOutcome> preWarm = _runner.TryRunAsync(_config, WarmUpArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act — the foreground call cancels it on entry, so the lease frees up and this run gets to start.
+        // The foreground call cancels it on entry, so the lease frees up and this run gets to start.
         Task<ProcessResult> foreground = _runner.RunAsync(_config, ForegroundArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
         _probe.ReleaseAll();
 
-        // Assert — and the abandoned pre-warm says it stood down rather than that it never ran: nothing went
+        // And the abandoned pre-warm says it stood down rather than that it never ran: nothing went
         // wrong, but a jb did minutes of work here, and the word for having done none belongs to a pass that
         // never started.
         (await foreground).ExitCode.ShouldBe(0);
@@ -90,13 +90,11 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task ForegroundRun_WithNoPreWarmInFlight_RunsUntouched()
     {
-        // Arrange
         _probe.ReleaseAll();
 
-        // Act
         ProcessResult result = await _runner.RunAsync(_config, ForegroundArguments, Ct);
 
-        // Assert — the cancel-on-entry costs a call nothing when there is nothing to cancel.
+        // The cancel-on-entry costs a call nothing when there is nothing to cancel.
         result.ExitCode.ShouldBe(0);
         _probe.Runs.ShouldBe(1);
         _probe.Cancelled.ShouldBe(0);
@@ -105,17 +103,15 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task PreWarmThatAlreadyFinished_IsNotCancelledRetroactively()
     {
-        // Arrange — a pre-warm run to completion. Its token source is never disposed, so a later call that
+        // A pre-warm run to completion. Its token source is never disposed, so a later call that
         // still held a reference to it could cancel it after the fact; withdrawing it as the run ends is
         // what stops that.
         _probe.ReleaseAll();
         (await _runner.TryRunAsync(_config, WarmUpArguments, Ct)).ShouldBe(SpeculativeRunOutcome.Completed);
         CancellationToken preWarmToken = _probe.Tokens.ShouldHaveSingleItem();
 
-        // Act
         ProcessResult result = await _runner.RunAsync(_config, ForegroundArguments, Ct);
 
-        // Assert
         result.ExitCode.ShouldBe(0);
         preWarmToken.IsCancellationRequested.ShouldBeFalse();
     }
@@ -123,17 +119,16 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task PreWarm_StartingWhileAForegroundRunIsInFlight_NeverRunsAtAll()
     {
-        // Arrange — the degenerate ordering the trigger permits: a client whose first message is a tool call,
+        // The degenerate ordering the trigger permits: a client whose first message is a tool call,
         // so the foreground run passes its cancel point before the pre-warm has anything to hand back. Left alone,
         // that call would then queue behind a pre-warm started a moment later — the one way pre-warming could
         // delay a call inside this process.
         Task<ProcessResult> foreground = _runner.RunAsync(_config, ForegroundArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act
         SpeculativeRunOutcome preWarm = await _runner.TryRunAsync(_config, WarmUpArguments, Ct);
 
-        // Assert — it stands down rather than racing: a real run analyses the same solution into the same
+        // It stands down rather than racing: a real run analyses the same solution into the same
         // cache generation, so while one is in flight there is nothing for a speculative run to buy. And this
         // pass did nothing, which is the case NotStarted is reserved for.
         preWarm.ShouldBe(SpeculativeRunOutcome.NotStarted);
@@ -146,16 +141,14 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task PreWarm_StartingAfterAForegroundRunHasFinished_RunsAgain()
     {
-        // Arrange — the same ordering a moment later, and the answer is the opposite one. Standing down while
+        // The same ordering a moment later, and the answer is the opposite one. Standing down while
         // a call is in flight is the invariant worth keeping; staying down for the rest of the process, as a
         // latch would, switches the pre-warm off when a call that has just hit the cap most needs it.
         _probe.ReleaseAll();
         await _runner.RunAsync(_config, ForegroundArguments, Ct);
 
-        // Act
         SpeculativeRunOutcome preWarm = await _runner.TryRunAsync(_config, WarmUpArguments, Ct);
 
-        // Assert
         preWarm.ShouldBe(SpeculativeRunOutcome.Completed);
         _probe.Runs.ShouldBe(2);
     }
@@ -163,18 +156,16 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task TwoForegroundRunsRacingOnePreWarm_BothComplete()
     {
-        // Arrange
         Task<SpeculativeRunOutcome> preWarm = _runner.TryRunAsync(_config, WarmUpArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act — only one of the two can win the pre-warm's token source; the loser must find nothing rather
+        // Only one of the two can win the pre-warm's token source; the loser must find nothing rather
         // than trip over a half-cleared field, and both must still get their runs.
         Task<ProcessResult> first = _runner.RunAsync(_config, ForegroundArguments, Ct);
         Task<ProcessResult> second = _runner.RunAsync(_config, ForegroundArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
         _probe.ReleaseAll();
 
-        // Assert
         (await first).ExitCode.ShouldBe(0);
         (await second).ExitCode.ShouldBe(0);
         (await preWarm).ShouldBe(SpeculativeRunOutcome.StoodDown);
@@ -184,19 +175,18 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task ForegroundRun_OnAnotherSolution_StandsThePreWarmDownAndWaitsForItsReap()
     {
-        // Arrange — the precedence is process-wide, so a call against one solution reclaims from a pre-warm
+        // The precedence is process-wide, so a call against one solution reclaims from a pre-warm
         // of another. The bound on jb processes is too, which is what makes the wait below a wait rather
         // than a second run beside the dying one.
         _probe.HoldReap = true;
         Task<SpeculativeRunOutcome> preWarm = _runner.TryRunAsync(_config, WarmUpArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act
         ResolvedConfig other = Configs.Bare(_environment.CreateSolutionPath("Other.sln"), _cacheHome);
         Task<ProcessResult> foreground = _runner.RunAsync(other, ForegroundArguments, Ct);
         await _probe.Dying.WaitAsync(Ct);
 
-        // Assert — while the killed pass is being reaped, the foreground run waits instead of running beside
+        // While the killed pass is being reaped, the foreground run waits instead of running beside
         // it. The lock cannot be the explanation: two solutions are two cache generations, and it lets both
         // through uncontended. A negative window, since a run that never starts raises no event.
         await Task.Delay(ReapWindow, Ct);
@@ -213,7 +203,7 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task Reset_OnAnotherSolution_DoesNotQueueBehindThisServersRun()
     {
-        // Arrange — the slot bounds jb processes, and a reset spawns none, so it must not be charged one.
+        // The slot bounds jb processes, and a reset spawns none, so it must not be charged one.
         // Parked on a solution of its own, this run holds the slot for as long as the fixture lives.
         Task<ProcessResult> parked = _runner.RunAsync(_config, ForegroundArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
@@ -221,11 +211,10 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
         ResolvedConfig other = Configs.Bare(_environment.CreateSolutionPath("Other.sln"), _cacheHome);
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, other.SolutionPath);
 
-        // Act — bounded, because the failure this guards is a reset that queues rather than a wrong answer:
+        // Bounded, because the failure this guards is a reset that queues rather than a wrong answer:
         // charged a slot it would sit behind a run nothing releases and hang rather than fail.
         CacheResetOutcome outcome = await _reset.RunAsync(other, Ct).WaitAsync(Cap, Ct);
 
-        // Assert
         outcome.Dropped.ShouldBe([Path.GetFileName(generation)]);
         _probe.ReleaseAll();
         (await parked).ExitCode.ShouldBe(0);
@@ -234,17 +223,16 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task Reset_ArrivingDuringAPreWarm_ReclaimsTheCacheGeneration()
     {
-        // Arrange — a pre-warm holding the lease and mid-analysis. The probe is never released, so nothing
+        // A pre-warm holding the lease and mid-analysis. The probe is never released, so nothing
         // below can be explained by the pass finishing on its own: left to queue, this reset would wait out
         // the whole cap and then fail.
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, _config.SolutionPath);
         Task<SpeculativeRunOutcome> preWarm = _runner.TryRunAsync(_config, WarmUpArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act
         CacheResetOutcome outcome = await _reset.RunAsync(_config, Ct);
 
-        // Assert — a reset runs no jb of its own, which is why the precedence cannot live in the class that
+        // A reset runs no jb of its own, which is why the precedence cannot live in the class that
         // runs jb.
         outcome.Dropped.ShouldBe([Path.GetFileName(generation)]);
         Directory.Exists(generation).ShouldBeFalse();
@@ -255,7 +243,7 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task PreWarm_StartingWhileAResetIsInFlight_NeverRunsAtAll()
     {
-        // Arrange — a reset has no seam of its own to park on, so park it on a lock another session holds.
+        // A reset has no seam of its own to park on, so park it on a lock another session holds.
         // Its claim is raised before RunAsync's first await, so having the task in hand is proof it is up.
         FileStream otherSession = CacheHomes.HoldLockFile(_cacheHome, _config.SolutionPath);
         Task<CacheResetOutcome> reset = _reset.RunAsync(_config, Ct);
@@ -263,7 +251,7 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
         SpeculativeRunOutcome preWarm;
         try
         {
-            // Act — aimed at a second solution, whose own lock nothing holds. Bounded, because the failure
+            // Aimed at a second solution, whose own lock nothing holds. Bounded, because the failure
             // this guards is not a wrong answer but a pre-warm that runs: it would park on the probe, which
             // nothing releases until the fixture is torn down, and hang rather than fail.
             ResolvedConfig other = Configs.Bare("/sln/Other.sln", _cacheHome);
@@ -278,7 +266,7 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
 
         await reset;
 
-        // Assert — the lock cannot be the explanation, so the claim is the only thing left. A pre-warm must
+        // The lock cannot be the explanation, so the claim is the only thing left. A pre-warm must
         // never rebuild a cache while the call to drop it is in flight.
         preWarm.ShouldBe(SpeculativeRunOutcome.NotStarted);
         _probe.Runs.ShouldBe(0);
@@ -287,13 +275,11 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task Reset_WithNoPreWarmInFlight_RunsUntouched()
     {
-        // Arrange
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, _config.SolutionPath);
 
-        // Act
         CacheResetOutcome outcome = await _reset.RunAsync(_config, Ct);
 
-        // Assert — entering the claim costs a reset nothing when there is nothing to stand down.
+        // Entering the claim costs a reset nothing when there is nothing to stand down.
         outcome.Dropped.ShouldBe([Path.GetFileName(generation)]);
         _probe.Runs.ShouldBe(0);
         _probe.Cancelled.ShouldBe(0);
@@ -302,15 +288,13 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task PreWarm_StartingAfterAResetHasFinished_RunsAgain()
     {
-        // Arrange — the reset's claim is a count released on the way out, not a latch. Spelled as a latch,
+        // The reset's claim is a count released on the way out, not a latch. Spelled as a latch,
         // one reset would retire speculative work for the life of the process.
         _probe.ReleaseAll();
         await _reset.RunAsync(_config, Ct);
 
-        // Act
         SpeculativeRunOutcome preWarm = await _runner.TryRunAsync(_config, WarmUpArguments, Ct);
 
-        // Assert
         preWarm.ShouldBe(SpeculativeRunOutcome.Completed);
         _probe.Runs.ShouldBe(1);
     }
@@ -318,19 +302,18 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task ResetRacingAForegroundRunOnOnePreWarm_BothComplete()
     {
-        // Arrange
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, _config.SolutionPath);
         Task<SpeculativeRunOutcome> preWarm = _runner.TryRunAsync(_config, WarmUpArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act — here the atomic exchange is raced by two different kinds of caller. Only one can win the
+        // Here the atomic exchange is raced by two different kinds of caller. Only one can win the
         // pre-warm's claim; the loser must find nothing rather than trip over a half-cleared field.
         Task<CacheResetOutcome> reset = _reset.RunAsync(_config, Ct);
         Task<ProcessResult> foreground = _runner.RunAsync(_config, ForegroundArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
         _probe.ReleaseAll();
 
-        // Assert — whichever order the lock admits them in, both get what they came for and the pre-warm is
+        // Whichever order the lock admits them in, both get what they came for and the pre-warm is
         // cancelled once.
         (await reset).Dropped.ShouldBe([Path.GetFileName(generation)]);
         (await foreground).ExitCode.ShouldBe(0);
@@ -341,23 +324,21 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
     [Fact]
     public async Task PreWarmThatAlreadyFinished_IsNotCancelledRetroactivelyByAReset()
     {
-        // Arrange — a pre-warm run to completion, then a reset as the later caller. A reset reclaims through
+        // A pre-warm run to completion, then a reset as the later caller. A reset reclaims through
         // the same published claim a run does, so withdrawing the claim as the pass ends has to stop both.
         _probe.ReleaseAll();
         (await _runner.TryRunAsync(_config, WarmUpArguments, Ct)).ShouldBe(SpeculativeRunOutcome.Completed);
         CancellationToken preWarmToken = _probe.Tokens.ShouldHaveSingleItem();
 
-        // Act
         await _reset.RunAsync(_config, Ct);
 
-        // Assert
         preWarmToken.IsCancellationRequested.ShouldBeFalse();
     }
 
     [Fact]
     public async Task Reset_CancellingAPreWarm_StillWaitsForItToLetGoBeforeDeleting()
     {
-        // Arrange — the safety half: yielding must shorten the wait without shortening it to nothing. The
+        // The safety half: yielding must shorten the wait without shortening it to nothing. The
         // abandoned pass is held in its reap, still holding the lease, which is the one stretch in which a
         // reset that had skipped the queue rather than jumping it would delete the generation out from under
         // a live jb.
@@ -366,11 +347,10 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
         Task<SpeculativeRunOutcome> preWarm = _runner.TryRunAsync(_config, WarmUpArguments, Ct);
         await _probe.WaitForNextStartAsync(Ct);
 
-        // Act
         Task<CacheResetOutcome> reset = _reset.RunAsync(_config, Ct);
         await _probe.Dying.WaitAsync(Ct);
 
-        // Assert — a negative window, since a delete that has not happened raises no event.
+        // A negative window, since a delete that has not happened raises no event.
         await Task.Delay(ReapWindow, Ct);
         Directory.Exists(generation).ShouldBeTrue();
 

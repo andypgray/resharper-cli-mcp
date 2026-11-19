@@ -29,11 +29,10 @@ public sealed class PreWarmTriggerTests
     [Fact]
     public async Task ConnectingAClient_StartsAPreWarmOfTheDiscoveredSolution()
     {
-        // Arrange & Act — the handshake is the whole trigger; nothing below touches the warmer.
+        // The handshake is the whole trigger; nothing below touches the warmer.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(
             Ct, true, ArrangeWarmableSolution);
 
-        // Assert
         await harness.Warmer.Finished.WaitAsync(Generous, Ct);
         harness.Warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         harness.Logs.Warnings.ShouldBeEmpty();
@@ -42,7 +41,7 @@ public sealed class PreWarmTriggerTests
     [Fact]
     public async Task LaterMessages_DoNotStartFurtherPasses()
     {
-        // Arrange — the warmer is re-armable, so the one-shot lives in the trigger. Without it every
+        // The warmer is re-armable, so the one-shot lives in the trigger. Without it every
         // message would reach Start, and Start would keep saying yes: config resolution is uncached (a
         // directory enumeration plus a full settings parse each time) and jb discovery caches successes only,
         // so a server sitting in a repo with no solution would re-probe every jb candidate, each up to its
@@ -53,11 +52,11 @@ public sealed class PreWarmTriggerTests
         await harness.Warmer.Finished.WaitAsync(Generous, Ct);
         harness.Warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
 
-        // Act — more traffic, each message going through the same filter as the handshake did.
+        // More traffic, each message going through the same filter as the handshake did.
         await harness.Client.ListToolsAsync(cancellationToken: Ct);
         await harness.Client.ListToolsAsync(cancellationToken: Ct);
 
-        // Assert — on the outcome, because counting jb runs would not catch this: a per-message pass would
+        // Asserted on the outcome, because counting jb runs would not catch this: a per-message pass would
         // find the marker its own first pass just stamped and settle as AlreadyWarm without spending a jb,
         // so the run count stays at one either way. The outcome is what changes. The filter calls Start
         // before passing the message on, so by the time these calls have returned any pass they triggered
@@ -71,12 +70,12 @@ public sealed class PreWarmTriggerTests
     [Fact]
     public async Task ConnectingAClient_WithPreWarmTurnedOff_SettlesWithoutSpawningAnything()
     {
-        // Arrange & Act — the harness's default: a session that connects must not start speculative work
+        // The harness's default: a session that connects must not start speculative work
         // behind whatever a test is about to arrange.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(
             Ct, arrange: ArrangeWarmableSolution);
 
-        // Assert — it still settles, so this is a deterministic assertion rather than a wait for nothing.
+        // The warmer still settles, so this is a deterministic assertion rather than a wait for nothing.
         await harness.Warmer.Finished.WaitAsync(Generous, Ct);
         harness.Warmer.Outcome.ShouldBe(WarmUpOutcome.Disabled);
         await harness.ProcessRunner.DidNotReceive().AnyRun();
@@ -85,7 +84,7 @@ public sealed class PreWarmTriggerTests
     [Fact]
     public async Task DisposeAsync_WithAPreWarmInFlight_CancelsItAndWaitsForIt()
     {
-        // Arrange — a pre-warm mid-run when the client goes away. A jb that outlived this process would keep
+        // A pre-warm mid-run when the client goes away. A jb that outlived this process would keep
         // ReSharper's own cache-generation lock after the OS dropped our lock file, which is the one orphan
         // the run lock cannot protect the next session from.
         TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -100,16 +99,16 @@ public sealed class PreWarmTriggerTests
         }
         catch
         {
-            // The disposal in the act is what this test observes; until it runs, nothing else owns the harness.
+            // The disposal below is what this test observes; until it runs, nothing else owns the harness.
             await harness.DisposeAsync();
             throw;
         }
 
-        // Act — the real shutdown sequence: the client closes, the server's session ends, the host stops,
+        // The real shutdown sequence: the client closes, the server's session ends, the host stops,
         // and the hosted services drain.
         await harness.DisposeAsync().AsTask().WaitAsync(Generous, Ct);
 
-        // Assert — waited for, not only signalled: StopAsync returning is the promise that jb has gone.
+        // The pass is waited for, not only signalled: StopAsync returning is the promise that jb has gone.
         warmer.Finished.IsCompleted.ShouldBeTrue();
         warmer.Outcome.ShouldBe(WarmUpOutcome.Cancelled);
     }

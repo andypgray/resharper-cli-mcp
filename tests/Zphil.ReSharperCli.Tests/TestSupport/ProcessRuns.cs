@@ -13,8 +13,7 @@ namespace Zphil.ReSharperCli.Tests.TestSupport;
 ///     A hand-spelled matcher listing every parameter still compiles after a new optional one is added to the
 ///     seam: it binds the newcomer to its default and then silently stops matching the moment product code
 ///     passes anything else. The substitute answers <c>default(ProcessResult)</c>, and unrelated files fail
-///     with messages naming neither the seam nor the change. So no test spells the argument list itself, and
-///     the next parameter added to the seam costs this file and nothing else.
+///     with messages naming neither the seam nor the change. So no test spells the argument list itself.
 /// </remarks>
 internal static class ProcessRuns
 {

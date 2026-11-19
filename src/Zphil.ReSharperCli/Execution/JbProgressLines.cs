@@ -85,7 +85,9 @@ internal static class JbProgressLines
     /// <summary>What precedes the file name on <c>inspectcode</c>'s per-file line during the analysis sweep.</summary>
     internal const string AnalyzingFilePrefix = "Analyzing ";
 
-    /// <summary>What precedes the file name on <c>inspectcode</c>'s per-file line during the inspection sweep.</summary>
+    /// <summary>
+    ///     What precedes the file name on <c>inspectcode</c>'s per-file line during the inspection sweep.
+    /// </summary>
     internal const string InspectingFilePrefix = "Inspecting ";
 
     /// <summary>

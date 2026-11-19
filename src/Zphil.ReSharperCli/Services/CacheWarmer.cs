@@ -26,8 +26,8 @@ namespace Zphil.ReSharperCli.Services;
 ///     </para>
 ///     <para>
 ///         Speculative work must never be able to fail, delay, or report through a tool call, so every path
-///         here ends in a <see cref="WarmUpOutcome" /> and nothing propagates. Only an unexpected exception is a
-///         warning.
+///         here ends in a <see cref="WarmUpOutcome" /> and nothing propagates. Only an unexpected exception, or a
+///         pass that does not drain at shutdown, is a warning.
 ///     </para>
 ///     <para>
 ///         It is an <see cref="IHostedService" /> so that <see cref="StopAsync" /> can drain a pass in flight:
@@ -70,9 +70,9 @@ internal sealed class CacheWarmer(
     ///     Guards <see cref="_finished" />, <see cref="_passInFlight" /> and <see cref="_stopped" /> as one.
     /// </summary>
     /// <remarks>
-    ///     <see cref="Start" /> claims the slot and republishes the completion signal in one step, and
+    ///     <see cref="Start" /> claims the pass and republishes the completion signal in one step, and
     ///     <see cref="StopAsync" /> closes the door and reads that signal in one step. Interleaved without the
-    ///     gate, <c>Start</c> claims the slot, <c>StopAsync</c> reads the previous pass's already-settled task,
+    ///     gate, <c>Start</c> claims the pass, <c>StopAsync</c> reads the previous pass's already-settled task,
     ///     drains at once and returns, and <c>Start</c> then spawns a <c>jb</c> after shutdown.
     /// </remarks>
     private readonly Lock _gate = new();
@@ -270,7 +270,7 @@ internal sealed class CacheWarmer(
             Outcome = outcome;
             ReportOutcome(outcome, config, elapsed.Elapsed);
 
-            // The slot before the signal, so `await Finished; Start();` re-arms rather than meeting a pass
+            // The in-flight flag before the signal, so `await Finished; Start();` re-arms rather than meeting a pass
             // that has settled but not yet stood down.
             lock (_gate)
             {

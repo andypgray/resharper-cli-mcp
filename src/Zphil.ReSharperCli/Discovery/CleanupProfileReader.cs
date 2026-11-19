@@ -78,8 +78,7 @@ internal static partial class CleanupProfileReader
     /// </summary>
     /// <remarks>
     ///     Blank is not a profile: it would reach jb as <c>--profile=</c> and fail the run, so it has to read
-    ///     as unset and fall through to the next source. The one normalization for a declared profile and a
-    ///     caller's <c>profile</c> argument alike, so the two cannot drift apart.
+    ///     as unset and fall through to the next source.
     /// </remarks>
     internal static string? Normalize(string? name)
     {

@@ -222,12 +222,10 @@ internal static class JbWarmMarker
     ///     <paramref name="currentJbVersion" />: a marker naming another build, or naming none.
     /// </summary>
     /// <remarks>
-    ///     The one spelling of the staleness judgement, so no reader can call a cache stale while another
-    ///     treats it as warm. A <see langword="null" /> current build is the judgement's off switch: with
-    ///     nothing to compare against, nothing reads as stale, rather than a server that cannot name its own
-    ///     <c>jb</c> calling every cache stale for ever. Ordinal equality, because a <c>jb</c> version is an
-    ///     identifier rather than an ordering: <c>2026.2.1</c> and <c>2026.2.0.2</c> only ever have to be told
-    ///     apart.
+    ///     A <see langword="null" /> current build is the judgement's off switch: with nothing to compare
+    ///     against, nothing reads as stale, rather than a server that cannot name its own <c>jb</c> calling every
+    ///     cache stale for ever. Ordinal equality, because a <c>jb</c> version is an identifier rather than an
+    ///     ordering: <c>2026.2.1</c> and <c>2026.2.0.2</c> only ever have to be told apart.
     /// </remarks>
     internal static bool WrittenByAnotherBuild(string? markerJbVersion, string? currentJbVersion)
     {

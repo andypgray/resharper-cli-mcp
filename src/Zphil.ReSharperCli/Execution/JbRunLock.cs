@@ -49,9 +49,9 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
     ///     than a <c>Debug</c> one.
     /// </summary>
     /// <remarks>
-    ///     An uncontended acquire is sub-millisecond, so anything past this is another <c>jb</c> the caller sat
-    ///     behind, which nothing else in the log records. Every judgement of whether a caller queued behind
-    ///     someone uses this threshold, so the log and a progress message describing one wait cannot disagree.
+    ///     An uncontended acquire is sub-millisecond, so anything past this is another holder the caller sat
+    ///     behind (a <c>jb</c> run, a cache reset or a reclaim), which nothing else in the log records. Every
+    ///     judgement of whether a caller queued behind someone uses this threshold.
     /// </remarks>
     internal static readonly TimeSpan NotableWait = TimeSpan.FromSeconds(1);
 
@@ -65,10 +65,6 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
     /// <summary>
     ///     Gets the longest a caller queues before <see cref="AcquireAsync" /> gives up.
     /// </summary>
-    /// <remarks>
-    ///     A caller that reports the wait it is serving out reads the bound here, so the number it names is the
-    ///     one it is under.
-    /// </remarks>
     internal TimeSpan MaxWait { get; } = maxWait;
 
     /// <summary>
@@ -274,10 +270,6 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
     ///     Determines whether <paramref name="exception" /> is one that <see cref="JbSidecar" />'s path
     ///     derivations throw for an argument no path API will accept, meaning the lock cannot be derived at all.
     /// </summary>
-    /// <remarks>
-    ///     Every entry point filters on this one predicate and then degrades its own way, so the set of
-    ///     exceptions that means "no lock" cannot differ between acquisition shapes.
-    /// </remarks>
     private static bool CannotDeriveLock(Exception exception)
     {
         return exception is ArgumentException or NotSupportedException or PathTooLongException;

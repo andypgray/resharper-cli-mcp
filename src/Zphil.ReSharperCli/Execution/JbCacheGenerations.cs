@@ -104,9 +104,8 @@ internal static class JbCacheGenerations
     /// <remarks>
     ///     Which of the same-named generations are the solution's own is decided by reproducing <c>jb</c>'s
     ///     hash of the path (<see cref="JbSolutionCacheHash" />), so ownership is proved rather than guessed: a
-    ///     hash matching nothing owns nothing. This pairing of name derivation, hash and comparison is the one
-    ///     safety-critical predicate of the cache tools, which is why it lives beside the parser rather than
-    ///     being restated at each call site.
+    ///     hash matching nothing owns nothing. This pairing of name derivation, hash and comparison decides
+    ///     which generations a cache tool may delete.
     /// </remarks>
     internal static JbSolutionGenerations FindFor(string cacheHome, string solutionPath)
     {

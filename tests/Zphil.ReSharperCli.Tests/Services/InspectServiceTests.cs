@@ -36,7 +36,6 @@ public sealed class InspectServiceTests : IDisposable
     [Fact]
     public async Task RunAsync_SuccessfulRun_ParsesSarifAndCleansUpTempDirectory()
     {
-        // Arrange
         string sarif = Fixtures.ReadSarif("inspect-sample.json");
         string? outputPath = null;
         StubRun(callInfo =>
@@ -47,10 +46,8 @@ public sealed class InspectServiceTests : IDisposable
             return JbStubs.Success;
         });
 
-        // Act
         IReadOnlyList<InspectIssue> issues = await _service.RunAsync(_config, null, InspectSeverity.Warning, Ct);
 
-        // Assert
         issues.Count.ShouldBe(3);
         string reportPath = outputPath.ShouldNotBeNull();
         Directory.Exists(Path.GetDirectoryName(reportPath)).ShouldBeFalse($"the temp directory around {reportPath} should be gone");
@@ -59,7 +56,6 @@ public sealed class InspectServiceTests : IDisposable
     [Fact]
     public async Task RunAsync_NonZeroExit_ThrowsUserErrorWithStderrAndCleansUpTempDirectory()
     {
-        // Arrange
         string? outputPath = null;
         StubRun(callInfo =>
         {
@@ -67,10 +63,8 @@ public sealed class InspectServiceTests : IDisposable
             return new ProcessResult(5, string.Empty, "boom: analysis failed");
         });
 
-        // Act
         var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(_config, null, InspectSeverity.Warning, Ct));
 
-        // Assert
         exception.Message.ShouldContain("exited with code 5.");
         exception.Message.ShouldContain("boom: analysis failed");
         string reportPath = outputPath.ShouldNotBeNull();
@@ -80,30 +74,24 @@ public sealed class InspectServiceTests : IDisposable
     [Fact]
     public async Task RunAsync_ExitZeroButNoOutputFile_ThrowsUserError()
     {
-        // Arrange
         StubRun(_ => new ProcessResult(0, string.Empty, "jb produced no output"));
 
-        // Act
         var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(_config, null, InspectSeverity.Warning, Ct));
 
-        // Assert
         exception.Message.ShouldContain("did not produce an output file");
     }
 
     [Fact]
     public async Task RunAsync_UnparseableSarifOutput_ThrowsUserErrorMentioningSarif()
     {
-        // Arrange
         StubRun(callInfo =>
         {
             JbStubs.WriteSarifIfRequested(callInfo.Arguments(), "{ this is not valid SARIF json");
             return JbStubs.Success;
         });
 
-        // Act
         var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(_config, null, InspectSeverity.Warning, Ct));
 
-        // Assert
         exception.Message.ShouldContain("SARIF");
     }
 

@@ -43,31 +43,27 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void IsFreshWithin_NoMarkerAtAll_ReportsStale()
     {
-        // Assert
         JbWarmMarker.IsFreshWithin(SolutionPath, _cacheHome, OneHour, NullLogger.Instance).ShouldBeFalse();
     }
 
     [Fact]
     public void IsFreshWithin_JustStamped_ReportsFresh()
     {
-        // Act
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Assert — IsFreshWithin reads the mtime alone, so a marker that names no generation is still a fresh one.
+        // IsFreshWithin reads the mtime alone, so a marker that names no generation is still a fresh one.
         JbWarmMarker.IsFreshWithin(SolutionPath, _cacheHome, OneHour, NullLogger.Instance).ShouldBeTrue();
     }
 
     [Fact]
     public void Stamp_WithTheSolutionsGenerationOnDisk_RecordsWhichDirectoryItWarmed()
     {
-        // Arrange — the marker's file name is a one-way key, so a solution that wants to know what another
+        // The marker's file name is a one-way key, so a solution that wants to know what another
         // solution left warm can only learn it from the content. This is where that content comes from.
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
 
-        // Act
         StampOutcome outcome = JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Assert
         outcome.ShouldBe(StampOutcome.NamedGeneration);
         JbWarmMarker.TryReadMarker(JbWarmMarker.PathFor(SolutionPath, _cacheHome), _cacheHome, NullLogger.Instance).GenerationName
             .ShouldBe(Path.GetFileName(generation));
@@ -76,7 +72,7 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Stamp_SolutionWithAForkedGeneration_RecordsTheOneWrittenMostRecently()
     {
-        // Arrange — a concurrent jb forks ".01" off the same hash, and both are this solution's. The one the
+        // A concurrent jb forks ".01" off the same hash, and both are this solution's. The one the
         // run that just succeeded used is the one it has only just closed, and the ordinal-latest name is aged
         // here on purpose so a name-ordered pick would fail.
         string first = CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
@@ -84,10 +80,8 @@ public sealed class JbWarmMarkerTests : IDisposable
         Directory.SetLastWriteTimeUtc(fork, DateTime.UtcNow - TimeSpan.FromHours(2));
         Directory.SetLastWriteTimeUtc(first, DateTime.UtcNow);
 
-        // Act
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Assert
         JbWarmMarker.TryReadMarker(JbWarmMarker.PathFor(SolutionPath, _cacheHome), _cacheHome, NullLogger.Instance).GenerationName
             .ShouldBe(Path.GetFileName(first));
     }
@@ -95,15 +89,14 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Stamp_NoDirectoryMatchingTheComputedHash_ReportsNoGenerationMatchedAndRecordsTheBuildButNoName()
     {
-        // Arrange — what jb changing its directory naming looks like from here: the run succeeded, and
+        // What jb changing its directory naming looks like from here: the run succeeded, and
         // nothing on disk answers to the hash this server computes.
         CacheHomes.PlantGeneration(_cacheHome, "_App.999.00");
         string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
 
-        // Act
         StampOutcome outcome = JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance, "2026.2.1");
 
-        // Assert — the outcome is the only account of why no name was written.
+        // The outcome is the only account of why no name was written.
         outcome.ShouldBe(StampOutcome.NoGenerationMatched);
 
         // Every feature that needs a name is told there is none rather than being handed the nearest-looking
@@ -120,14 +113,13 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Stamp_WithTheJbBuildThatWroteIt_RecordsItBesideTheGenerationName()
     {
-        // Arrange — jb rebuilds a cache another build wrote, so the name alone cannot say what a run against
+        // jb rebuilds a cache another build wrote, so the name alone cannot say what a run against
         // this generation is about to cost. Both facts have to come back off one marker.
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
 
-        // Act
         StampOutcome outcome = JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance, "2026.2.1");
 
-        // Assert — through the content reader and through the build's single-field reader: each has to read its
+        // Through the content reader and through the build's single-field reader: each has to read its
         // own line of a full marker, since a marker written by this build is read by every other feature here.
         outcome.ShouldBe(StampOutcome.NamedGeneration);
         string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
@@ -140,15 +132,14 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Stamp_RecordsTheSolutionPathOnTheThirdLine()
     {
-        // Arrange — the marker's file name is a one-way key, so nothing else in the cache home can say which
+        // The marker's file name is a one-way key, so nothing else in the cache home can say which
         // checkout a generation belongs to. Without the path, a generation left alone by a reset can be listed
         // but not attributed, and nobody can act on it.
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
 
-        // Act
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance, "2026.2.1");
 
-        // Assert — positional, one fact per line.
+        // Positional, one fact per line.
         string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
         File.ReadAllText(markerPath).ShouldBe($"{Path.GetFileName(generation)}\n2026.2.1\n{SolutionPath}");
         JbWarmMarker.TryReadMarker(markerPath, _cacheHome, NullLogger.Instance).SolutionPath.ShouldBe(SolutionPath);
@@ -157,15 +148,14 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Stamp_WithNoJbBuildKnown_LeavesTheSecondLineEmptyRatherThanDroppingIt()
     {
-        // Arrange — the lines are positional, so dropping the build would put the solution path on line two and
+        // The lines are positional, so dropping the build would put the solution path on line two and
         // have every reader of the build read a path. An empty line costs one byte and keeps one parser for
         // every marker this build writes.
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
 
-        // Act
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Assert — and the build still reads back as null, which is what the empty line has to preserve.
+        // And the build still reads back as null, which is what the empty line has to preserve.
         string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
         File.ReadAllText(markerPath).ShouldBe($"{Path.GetFileName(generation)}\n\n{SolutionPath}");
         JbWarmMarker.TryReadJbVersion(markerPath, NullLogger.Instance).ShouldBeNull();
@@ -175,15 +165,13 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void TryReadMarker_TwoLineMarkerFromAnEarlierBuild_ReadsNoPath()
     {
-        // Arrange — the name and the build still come back from a two-line marker; only the path is missing,
+        // The name and the build still come back from a two-line marker; only the path is missing,
         // and the next clean run rewrites it.
         string generation = CacheHomes.PlantWarmDonorFromAnEarlierBuild(_cacheHome, SolutionPath, "2026.2.1");
         string markerPath = JbWarmMarker.PathFor(SolutionPath, _cacheHome);
 
-        // Act
         WarmMarkerContent content = JbWarmMarker.TryReadMarker(markerPath, _cacheHome, NullLogger.Instance);
 
-        // Assert
         content.GenerationName.ShouldBe(Path.GetFileName(generation));
         content.JbVersion.ShouldBe("2026.2.1");
         content.SolutionPath.ShouldBeNull();
@@ -192,7 +180,7 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void FindRecordedSolutionPaths_MapsEachNamedGenerationToItsPath()
     {
-        // Arrange — three checkouts sharing a cache home: two markers record the path, one does not.
+        // Three checkouts sharing a cache home: two markers record the path, one does not.
         string first = _environment.CreateSolutionPath("App.sln");
         string second = _environment.CreateSolutionPath("App.sln");
         string legacy = _environment.CreateSolutionPath("App.sln");
@@ -201,10 +189,9 @@ public sealed class JbWarmMarkerTests : IDisposable
         string legacyGeneration = CacheHomes.PlantWarmDonorFromAnEarlierBuild(_cacheHome, legacy);
         CacheHomes.PlantGeneration(_cacheHome, "_App.999.00"); // on disk, never stamped by a run
 
-        // Act
         Dictionary<string, string?> recorded = JbWarmMarker.FindRecordedSolutionPaths(_cacheHome, NullLogger.Instance);
 
-        // Assert — a marker with no path is present and maps to null, which is a different answer from a
+        // A marker with no path is present and maps to null, which is a different answer from a
         // generation no successful run ever stamped: that one is absent altogether.
         recorded.ShouldContainKeyAndValue(Path.GetFileName(firstGeneration), first);
         recorded.ShouldContainKeyAndValue(Path.GetFileName(secondGeneration), second);
@@ -215,7 +202,7 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void FindRecordedSolutionPaths_CacheHomeThatCannotBeRead_IsEmptyRatherThanThrowing()
     {
-        // Assert — a report that cannot attribute is still a correct report, and this runs inside a call that
+        // A report that cannot attribute is still a correct report, and this runs inside a call that
         // has already deleted directories.
         JbWarmMarker.FindRecordedSolutionPaths(CacheHomes.UnaddressableCacheHome(_cacheHome), NullLogger.Instance).ShouldBeEmpty();
     }
@@ -223,7 +210,7 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void TryReadJbVersion_MarkerThatIsNotThere_IsNullRatherThanThrowing()
     {
-        // Assert — no marker at all reads as no build: a cache written by something other than the jb about to
+        // No marker at all reads as no build: a cache written by something other than the jb about to
         // run. That is the direction every hint reader fails in.
         JbWarmMarker.TryReadJbVersion(JbWarmMarker.PathFor(SolutionPath, _cacheHome), NullLogger.Instance).ShouldBeNull();
     }
@@ -231,20 +218,19 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void TryReadMarker_MarkerThatIsNotThere_NamesNoGenerationRatherThanThrowing()
     {
-        // Assert — nothing has ever warmed this generation, which is an answer and not a fault.
+        // Nothing has ever warmed this generation, which is an answer and not a fault.
         JbWarmMarker.TryReadMarker(JbWarmMarker.PathFor(SolutionPath, _cacheHome), _cacheHome, NullLogger.Instance).GenerationName.ShouldBeNull();
     }
 
     [Fact]
     public void TryReadMarker_GenerationDeletedSinceTheMarkerWasWritten_NamesNoGeneration()
     {
-        // Arrange — a cache reset, or jb's own stale-cache collection, between the stamp and the read. The
+        // A cache reset, or jb's own stale-cache collection, between the stamp and the read. The
         // name is still true about the past and useless about now.
         string generation = CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
         Directory.Delete(generation, true);
 
-        // Assert
         JbWarmMarker.TryReadMarker(JbWarmMarker.PathFor(SolutionPath, _cacheHome), _cacheHome, NullLogger.Instance).GenerationName.ShouldBeNull();
     }
 
@@ -273,7 +259,7 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Exists_NoMarker_IsFalse()
     {
-        // Assert — no run against this generation has ever succeeded, which is what lets a transplant treat
+        // No run against this generation has ever succeeded, which is what lets a transplant treat
         // whatever is on disk as the leftovers of one that never finished.
         JbWarmMarker.Exists(SolutionPath, _cacheHome, NullLogger.Instance).ShouldBeFalse();
     }
@@ -281,10 +267,9 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Exists_EmptyMarker_IsTrue()
     {
-        // Arrange
         CacheHomes.PlantEmptyWarmMarker(_cacheHome, SolutionPath);
 
-        // Assert — existence is the whole statement, so a marker this server cannot read a name out of
+        // Existence is the whole statement, so a marker this server cannot read a name out of
         // still protects the cache it was written for.
         JbWarmMarker.Exists(SolutionPath, _cacheHome, NullLogger.Instance).ShouldBeTrue();
     }
@@ -292,23 +277,19 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Exists_MarkerNamingAGeneration_IsTrue()
     {
-        // Arrange
         CacheHomes.PlantGenerationFor(_cacheHome, SolutionPath);
 
-        // Act
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Assert
         JbWarmMarker.Exists(SolutionPath, _cacheHome, NullLogger.Instance).ShouldBeTrue();
     }
 
     [Fact]
     public void Exists_KeyThatCannotBeDerived_ReportsProtected()
     {
-        // Arrange
         string invalid = CacheHomes.UnaddressableCacheHome(_cacheHome);
 
-        // Assert — this one reader fails the opposite way to the rest of the class, and deliberately: a
+        // This one reader fails the opposite way to the rest of the class, and deliberately: a
         // caller only wants a false so it can delete a directory, so an unanswerable question has to read as
         // a cache worth keeping.
         JbWarmMarker.Exists(SolutionPath, invalid, NullLogger.Instance).ShouldBeTrue();
@@ -317,37 +298,34 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void IsFreshWithin_MarkerOlderThanTheWindow_ReportsStale()
     {
-        // Arrange — age the marker rather than the test: no sleeping, and the real window stays pinned.
+        // Age the marker rather than the test: no sleeping, and the real window stays pinned.
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
         CacheHomes.BackDateWarmMarker(_cacheHome, SolutionPath, TimeSpan.FromHours(2));
 
-        // Assert
         JbWarmMarker.IsFreshWithin(SolutionPath, _cacheHome, OneHour, NullLogger.Instance).ShouldBeFalse();
     }
 
     [Fact]
     public void IsFreshWithin_FutureDatedMarker_ReportsStale()
     {
-        // Arrange — a moved clock, or a cache home copied from another machine. Treating a negative age as
+        // A moved clock, or a cache home copied from another machine. Treating a negative age as
         // "fresh" would suppress pre-warming until the clock caught up, which could be forever.
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
         File.SetLastWriteTimeUtc(JbWarmMarker.PathFor(SolutionPath, _cacheHome), DateTime.UtcNow.AddDays(1));
 
-        // Assert
         JbWarmMarker.IsFreshWithin(SolutionPath, _cacheHome, OneHour, NullLogger.Instance).ShouldBeFalse();
     }
 
     [Fact]
     public void Stamp_CacheHomeThatCannotHoldTheMarker_ReportsNotStampedRatherThanDrift()
     {
-        // Arrange — the marker can never be created there. This runs straight after a jb run the user asked
+        // The marker can never be created there. This runs straight after a jb run the user asked
         // for, so throwing here would fail a call that succeeded.
         string blocked = CacheHomes.BlockedCacheHome(_environment);
 
-        // Act
         StampOutcome outcome = Should.NotThrow(() => JbWarmMarker.Stamp(SolutionPath, blocked, NullLogger.Instance));
 
-        // Assert — NotStamped is kept apart from NoGenerationMatched here, because a caller turns the latter into
+        // NotStamped is kept apart from NoGenerationMatched here, because a caller turns the latter into
         // a warning about jb: no directory matched the hash on this cache home either, so an outcome decided
         // above the open would blame jb's naming for a filesystem this machine cannot write to.
         outcome.ShouldBe(StampOutcome.NotStamped);
@@ -359,10 +337,9 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void IsFreshWithin_PathNoFileApiWillAccept_ReportsStaleInsteadOfThrowing()
     {
-        // Arrange
         string invalid = CacheHomes.UnaddressableCacheHome(_cacheHome);
 
-        // Assert — every entry point, including the one a cache reset calls once it has already deleted
+        // Every entry point, including the one a cache reset calls once it has already deleted
         // directories, where throwing would fail a call whose work is done.
         Should.NotThrow(() => JbWarmMarker.Stamp(SolutionPath, invalid, NullLogger.Instance));
         JbWarmMarker.IsFreshWithin(SolutionPath, invalid, OneHour, NullLogger.Instance).ShouldBeFalse();
@@ -372,11 +349,10 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Stamp_OneGeneration_DoesNotWarmAnother()
     {
-        // Arrange — the marker is per cache generation: warming one solution says nothing about the next one in
+        // The marker is per cache generation: warming one solution says nothing about the next one in
         // the same cache home.
         JbWarmMarker.Stamp(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Assert
         JbWarmMarker.IsFreshWithin("/repo/Other.sln", _cacheHome, OneHour, NullLogger.Instance).ShouldBeFalse();
         JbWarmMarker.IsFreshWithin(SolutionPath, _environment.CreateTempDirectory(), OneHour, NullLogger.Instance).ShouldBeFalse();
     }
@@ -449,14 +425,12 @@ public sealed class JbWarmMarkerTests : IDisposable
     /// </remarks>
     private void ShouldRefuseAsAGenerationName(string content)
     {
-        // Arrange
         string cacheHome = Path.Combine(_environment.CreateTempDirectory(), "cache");
         CacheHomes.PlantGeneration(cacheHome, Path.Combine("sub", "_App.999.00"));
         CacheHomes.PlantGeneration(cacheHome, Path.Combine("..", "_App.999.00"));
         string markerPath = JbWarmMarker.PathFor(SolutionPath, cacheHome);
         File.WriteAllText(markerPath, content);
 
-        // Assert
         JbWarmMarker.TryReadMarker(markerPath, cacheHome, NullLogger.Instance).GenerationName.ShouldBeNull();
     }
 }

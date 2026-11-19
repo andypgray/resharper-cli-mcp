@@ -20,8 +20,8 @@ namespace Zphil.ReSharperCli.Services;
 internal enum SpeculativeRunOutcome
 {
     /// <summary>
-    ///     No <c>jb</c> was spawned: a caller the user is waiting on was already in flight, or the cache
-    ///     generation was held. Nothing ran and nothing was spent.
+    ///     No <c>jb</c> was spawned: a caller the user is waiting on was already in flight, the run slot was
+    ///     taken, or the cache generation was held. Nothing ran and nothing was spent.
     /// </summary>
     NotStarted,
 

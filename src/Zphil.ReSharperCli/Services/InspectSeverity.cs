@@ -20,10 +20,7 @@ internal enum InspectSeverity
     Error
 }
 
-/// <summary>
-///     Provides the one application of the name-to-token recipe, so a member whose CLI token stops being its
-///     uppercased name is a one-place change instead of a drift between the places that spell it.
-/// </summary>
+/// <summary>Spells an <see cref="InspectSeverity" /> as the token <c>jb</c>'s <c>--severity</c> takes.</summary>
 internal static class InspectSeverityExtensions
 {
     public static string ToJbToken(this InspectSeverity severity)

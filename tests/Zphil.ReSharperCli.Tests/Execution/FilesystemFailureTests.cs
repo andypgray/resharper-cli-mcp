@@ -19,10 +19,8 @@ public sealed class FilesystemFailureTests
     [InlineData(typeof(ArgumentNullException))]
     public void Covers_AnOrdinaryFilesystemMishap_IsTrue(Type exceptionType)
     {
-        // Arrange
         var exception = (Exception)Activator.CreateInstance(exceptionType)!;
 
-        // Act & Assert
         FilesystemFailure.Covers(exception).ShouldBeTrue();
     }
 
@@ -32,10 +30,8 @@ public sealed class FilesystemFailureTests
     [InlineData(typeof(NullReferenceException))]
     public void Covers_AnythingElse_IsFalse(Type exceptionType)
     {
-        // Arrange
         var exception = (Exception)Activator.CreateInstance(exceptionType)!;
 
-        // Act & Assert
         FilesystemFailure.Covers(exception).ShouldBeFalse();
     }
 }

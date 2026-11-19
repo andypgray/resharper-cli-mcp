@@ -49,14 +49,12 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_ColdCache_RunsAFullSolutionInspectionAndRecordsItAsWarm()
     {
-        // Arrange
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — a full solution run, because --include does not shrink jb's work, so there is no cheaper
+        // A full solution run, because --include does not shrink jb's work, so there is no cheaper
         // shape a warm-up could take.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         IReadOnlyList<string> arguments = _probe.Runs.ShouldHaveSingleItem();
@@ -72,16 +70,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_TurnedOff_DoesNotSoMuchAsLookForJb()
     {
-        // Arrange — the kill switch has to be the very first thing checked, or turning it off would still
-        // cost a process spawn at every session start.
+        // The pre-warm switch must be checked before resolving the target, so turning it off
+        // prevents the jb discovery probe from spawning a process.
         _environment.SetVariable(CacheWarmer.EnableVariable, "off");
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Disabled);
         _probe.Calls.ShouldBe(0);
     }
@@ -89,16 +85,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_NoSolutionToDiscover_ReportsNoTargetSilently()
     {
-        // Arrange — a server started in a directory holding no solution, which is the ordinary case for a
+        // A server started in a directory holding no solution, which is the ordinary case for a
         // user-scope server in a repo that is not a .NET one. Nothing to warm, and nobody to tell.
         _environment.CurrentDirectory = _environment.CreateTempDirectory();
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.NoTarget);
         _probe.Runs.ShouldBeEmpty();
         _logs.Warnings.ShouldBeEmpty();
@@ -107,15 +101,13 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_JbNotInstalled_ReportsNoTargetSilently()
     {
-        // Arrange
         _probe.JbMissing = true;
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — an uninstalled toolchain is the user's business when they call a tool, not a background
+        // An uninstalled toolchain is the user's business when they call a tool, not a background
         // task's business to complain about.
         warmer.Outcome.ShouldBe(WarmUpOutcome.NoTarget);
         _probe.Runs.ShouldBeEmpty();
@@ -125,18 +117,16 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_MarkerStampedRecentlyByThisBuildUnderNamingDrift_SkipsWithoutRunningJb()
     {
-        // Arrange — a marker stamped moments ago that names no generation, which is every marker a run
+        // A marker stamped moments ago that names no generation, which is every marker a run
         // writes once jb's directory naming has drifted from what this server computes. It still records the
         // build, so the window holds: without it, every drifted marker would read as another build's, and the
         // pass would analyse the solution at every session start.
         JbWarmMarker.Stamp(_solutionPath, _cacheHome, NullLogger.Instance, JbStubs.Version);
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.AlreadyWarm);
         _probe.Runs.ShouldBeEmpty();
     }
@@ -144,16 +134,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_MarkerStampedRecentlyByAnotherBuildUnderNamingDrift_WarmsAnyway()
     {
-        // Arrange — drift does not exempt a marker from the build check: the pre-update build stamped it, and
+        // Drift does not exempt a marker from the build check: the pre-update build stamped it, and
         // jb rebuilds what that build wrote whether or not this server can name the directory.
         JbWarmMarker.Stamp(_solutionPath, _cacheHome, NullLogger.Instance, "2026.0.9");
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         _probe.Runs.ShouldHaveSingleItem();
     }
@@ -161,19 +149,17 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_EmptyMarkerFromAnEarlierServerStampedRecently_WarmsOnce()
     {
-        // Arrange — what a server from before builds were recorded left behind, drifted or not. It names no
+        // What a server from before builds were recorded left behind, drifted or not. It names no
         // build, so it reads as another build's: one pass that may be redundant, after which the marker this
         // pass stamps names the build and the window holds again.
         CacheHomes.PlantEmptyWarmMarker(_cacheHome, _solutionPath);
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.AlreadyWarm);
         _probe.Runs.ShouldHaveSingleItem();
     }
@@ -181,20 +167,18 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_FreshMarkerWhoseContentCannotBeRead_WarmsAnyway()
     {
-        // Arrange — the marker's time reads fresh while its content cannot be read, here because another
+        // The marker's time reads fresh while its content cannot be read, here because another
         // handle holds it exclusively. An unreadable marker may permit a redundant pass but must never
         // suppress one, so the build it cannot name reads as another build's.
         CacheHomes.PlantWarmDonor(_cacheHome, _solutionPath, JbStubs.Version);
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         using (new FileStream(JbWarmMarker.PathFor(_solutionPath, _cacheHome), FileMode.Open, FileAccess.Read, FileShare.None))
         {
             warmer.Start();
             await warmer.Finished.WaitAsync(Generous, Ct);
         }
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         _probe.Runs.ShouldHaveSingleItem();
     }
@@ -202,7 +186,7 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_MarkerNamingACollectedGenerationBesideAnotherOwnedOne_JudgesTheBuildAsTheStateLineDoes()
     {
-        // Arrange — jb collected the generation the marker names and another of this solution's remains. The
+        // jb collected the generation the marker names and another of this solution's remains. The
         // state line judges the remaining one by the marker's build, so the debounce has to as well: a stale
         // line over a skipped pass hands the rebuild to the first call.
         string collected = CacheHomes.PlantWarmDonor(_cacheHome, _solutionPath, "2026.0.9");
@@ -214,11 +198,9 @@ public sealed class CacheWarmerTests : IDisposable
         JbCacheState state = JbCacheState.Read(_solutionPath, _cacheHome, false, JbStubs.Version, "inspectcode", NullLogger.Instance);
         state.Summary.ShouldStartWith("stale");
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         _probe.Runs.ShouldHaveSingleItem();
     }
@@ -226,16 +208,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_MarkerStampedRecentlyByThisBuild_SkipsWithoutRunningJb()
     {
-        // Arrange — the jb this pass would run warmed this generation moments ago: a call in this session,
+        // The jb this pass would run warmed this generation moments ago: a call in this session,
         // or another session entirely.
         CacheHomes.PlantWarmDonor(_cacheHome, _solutionPath, JbStubs.Version);
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.AlreadyWarm);
         _probe.Runs.ShouldBeEmpty();
     }
@@ -245,17 +225,15 @@ public sealed class CacheWarmerTests : IDisposable
     [InlineData(null)]
     public async Task Start_MarkerStampedRecentlyByAnotherBuild_WarmsAnyway(string? markerJbVersion)
     {
-        // Arrange — what a jb update leaves behind: a marker minutes old over a cache another build wrote,
+        // What a jb update leaves behind: a marker minutes old over a cache another build wrote,
         // which jb rebuilds in place, so a skip would hand the rebuild to the first call. The null row is a
         // marker from before the build was recorded, which reads as another build's for the same reason.
         CacheHomes.PlantWarmDonor(_cacheHome, _solutionPath, markerJbVersion);
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         _probe.Runs.ShouldHaveSingleItem();
         _logs.Warnings.ShouldBeEmpty();
@@ -264,7 +242,7 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_JbUpdatedInPlaceUnderALiveServer_WarmsWithTheNewBuild()
     {
-        // Arrange — one server across an in-place update, which rewrites the shim and leaves the new build
+        // One server across an in-place update, which rewrites the shim and leaves the new build
         // behind it. A first pass warms and stamps the old build.
         string shim = JbInstalls.PlantGlobalToolShim(_environment.HomeDirectory);
         using CacheWarmer warmer = BuildWarmer();
@@ -275,11 +253,10 @@ public sealed class CacheWarmerTests : IDisposable
         JbInstalls.UpdateInPlace(shim);
         _probe.Version = "2026.2.0";
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — both halves are needed. A server that kept its first probe would read its own fresh marker
+        // Both halves are needed. A server that kept its first probe would read its own fresh marker
         // as this build's, and a debounce asking only the age would skip it either way; the pass runs, and
         // stamps the new build.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
@@ -290,17 +267,15 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_MarkerOlderThanTheWindow_WarmsAnyway()
     {
-        // Arrange — a marker this build stamped, so its age alone decides. It is aged against the shipped window
+        // A marker this build stamped, so its age alone decides. It is aged against the shipped window
         // itself, which pins the real threshold rather than an injectable stand-in for it.
         JbWarmMarker.Stamp(_solutionPath, _cacheHome, NullLogger.Instance, JbStubs.Version);
         CacheHomes.BackDateWarmMarker(_cacheHome, _solutionPath, CacheWarmer.RecentlyWarmWindow + TimeSpan.FromMinutes(1));
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         _probe.Runs.ShouldHaveSingleItem();
     }
@@ -308,16 +283,15 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_CacheGenerationHeldByAnotherProcess_SkipsWithoutRunningJb()
     {
-        // Arrange — running while another process holds the generation would fork a cold cache generation,
+        // Running while another process holds the generation would fork a cold cache generation,
         // which is the whole failure the run lock exists to prevent.
         await using FileStream otherProcess = CacheHomes.HoldLockFile(_cacheHome, _solutionPath);
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — and it gave up rather than queueing, which is what the bounded wait above proves. This is
+        // And it gave up rather than queueing, which is what the bounded wait above proves. This is
         // the whole of what Skipped claims: no jb was spawned, and the empty run list is the proof.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Skipped);
         _probe.Runs.ShouldBeEmpty();
@@ -326,17 +300,16 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_WhileAPassIsInFlight_DoesNotStartASecond()
     {
-        // Arrange — a pass held mid-run. A client that re-sends `initialized`, or any second trigger, must not
+        // A pass held mid-run. A client that re-sends `initialized`, or any second trigger, must not
         // cost a second full solution analysis on top of the one already going.
         _probe.BlockUntilCancelled = true;
         using CacheWarmer warmer = BuildWarmer();
         warmer.Start();
         await _probe.Started.WaitAsync(Generous, Ct);
 
-        // Act
         warmer.Start();
 
-        // Assert — the first pass is still running, and there is still only one.
+        // The first pass is still running, and there is still only one.
         _probe.Runs.ShouldHaveSingleItem();
 
         // A second pass would never reach the probe: it skips at the run slot the first one holds, and says so
@@ -348,18 +321,18 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_AfterAPassHasSettled_IsAllowedButTheDebounceStillGovernsIt()
     {
-        // Arrange — one pass, run to completion, which stamps the warm marker.
+        // One pass, run to completion, which stamps the warm marker.
         using CacheWarmer warmer = BuildWarmer();
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
 
-        // Act — re-arming is allowed: a once-per-process latch would switch the pre-warm off when a call that
+        // Re-arming is allowed: a once-per-process latch would switch the pre-warm off when a call that
         // has hit the cap needs it.
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — both halves in one test: the second pass ran, and it decided for *itself* not to spend a
+        // Both halves in one test: the second pass ran, and it decided for *itself* not to spend a
         // jb. The debounce is what stops the repeat work, not an inability to start.
         warmer.Outcome.ShouldBe(WarmUpOutcome.AlreadyWarm);
         _probe.Runs.ShouldHaveSingleItem();
@@ -368,15 +341,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_AfterStopAsync_NeverRunsAtAll()
     {
-        // Arrange — the host has stopped, so a pass starting now would spawn a jb with no drain left to wait
+        // The host has stopped, so a pass starting now would spawn a jb with no drain left to wait
         // for it.
         using CacheWarmer warmer = BuildWarmer();
         await warmer.StopAsync(Ct).WaitAsync(Generous, Ct);
 
-        // Act
         warmer.Start();
 
-        // Assert — a negative, so it is given time to be wrong in. Calls rather than Runs: a pass that got
+        // A negative, so it is given time to be wrong in. Calls rather than Runs: a pass that got
         // as far as looking for jb has already started, whatever it decided afterwards.
         await Task.Delay(TimeSpan.FromMilliseconds(200), Ct);
         _probe.Calls.ShouldBe(0);
@@ -386,7 +358,7 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task ForegroundRunHittingTheCap_ReArmsAPassForTheSolutionThatTimedOut()
     {
-        // Arrange — end to end, through the warmer and the runner it is wired to: only a run driven through
+        // End to end, through the warmer and the runner it is wired to: only a run driven through
         // that runner re-arms that warmer. The subscription only exists once the hosted service has started,
         // which is why this test calls StartAsync.
         WarmerGraph graph = BuildGraph();
@@ -397,10 +369,9 @@ public sealed class CacheWarmerTests : IDisposable
         _probe.Fault = new ProcessTimeoutException("'jb' timed out.");
         _probe.FaultUntilRun = 1;
 
-        // Act — a call the user made, killed at the cap.
+        // A call the user made, killed at the cap.
         await Should.ThrowAsync<UserErrorException>(() => graph.Runner.RunAsync(config, ["inspectcode", _solutionPath], Ct));
 
-        // Assert
         await warmer.Finished.WaitAsync(Generous, Ct);
         warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
         _probe.Runs.Count.ShouldBe(2);
@@ -414,7 +385,7 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_RacingStopAsync_NeverStartsAPassAfterTheDrainHasReturned()
     {
-        // Arrange — the interleaving the lock exists for, repeated enough to catch it. Unguarded, Start can
+        // The interleaving the lock exists for, repeated enough to catch it. Unguarded, Start can
         // claim the slot while StopAsync reads the *previous* pass's already-settled task, drains instantly
         // and returns, leaving Start to run a pass after shutdown. Each attempt settles one pass on a warmer of
         // its own first, so a previous pass's settled task is there to be misread, and Start has to replace it.
@@ -424,7 +395,7 @@ public sealed class CacheWarmerTests : IDisposable
             warmer.Start();
             await warmer.Finished.WaitAsync(Generous, Ct);
 
-            // Act — all awaited below before the using disposes, so the capture outlives nothing.
+            // All awaited below before the using disposes, so the capture outlives nothing.
             // ReSharper disable AccessToDisposedClosure
             Task starting = Task.Run(() => warmer.Start(), Ct);
             Task stopping = warmer.StopAsync(Ct);
@@ -435,7 +406,6 @@ public sealed class CacheWarmerTests : IDisposable
             // ReSharper restore AccessToDisposedClosure
             await Task.WhenAll(starting, stopping).WaitAsync(Generous, Ct);
 
-            // Assert
             (await settledWhenDrained).ShouldBeTrue($"the drain returned with a pass still running on attempt {attempt}");
         }
     }
@@ -443,15 +413,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_JbExitsNonZero_ReportsFailedWithoutStampingOrWarning()
     {
-        // Arrange — a jb that failed warmed nothing, so the next session must still try.
+        // A jb that failed warmed nothing, so the next session must still try.
         _probe.ExitCode = 3;
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — a failed background run is an outcome, not an incident: the session pays the cold cost it
+        // A failed background run is an outcome, not an incident: the session pays the cold cost it
         // would have paid anyway, and warnings stay for the unexpected.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Failed);
         JbWarmMarker.IsFreshWithin(_solutionPath, _cacheHome, CacheWarmer.RecentlyWarmWindow, NullLogger.Instance).ShouldBeFalse();
@@ -461,16 +430,15 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_JbKilledAtTheRunCap_ReportsCappedWithoutStampingOrWarning()
     {
-        // Arrange — on a large cold solution this is the *normal* shape of a pass, not an incident: the cap
+        // On a large cold solution this is the *normal* shape of a pass, not an incident: the cap
         // exists to stop a call the user is waiting on hanging, and nobody is waiting on this one.
         _probe.Fault = new ProcessTimeoutException("'jb' timed out.");
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — its own word, distinct from both a failure and a skip. The run line above it says the cap
+        // Its own word, distinct from both a failure and a skip. The run line above it says the cap
         // killed a jb after N ms, and a summary reading "Skipped" beside that is a contradiction; nothing is
         // stamped either way, so the next call still finds this generation unvouched-for.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Capped);
@@ -481,7 +449,7 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_AToolCallReclaimingTheGeneration_ReportsCancelledRatherThanSkipped()
     {
-        // Arrange — a pass held mid-analysis. Only a foreground call through the runner the warmer is wired
+        // A pass held mid-analysis. Only a foreground call through the runner the warmer is wired
         // to reaches that pass's claim, which is why the graph hands the runner back.
         _probe.BlockUntilCancelled = true;
         WarmerGraph graph = BuildGraph();
@@ -489,13 +457,13 @@ public sealed class CacheWarmerTests : IDisposable
         warmer.Start();
         await _probe.Started.WaitAsync(Generous, Ct);
 
-        // Act — a call the user made, which takes the cache generation back on entry.
+        // A call the user made, which takes the cache generation back on entry.
         using var callerGivesUp = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         Task<ProcessResult> foreground = graph.Runner.RunAsync(
             Configs.Bare(_solutionPath, _cacheHome), ["inspectcode", _solutionPath], callerGivesUp.Token);
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — a running jb was stopped from outside, which is what Cancelled means; the shutdown path
+        // A running jb was stopped from outside, which is what Cancelled means; the shutdown path
         // reaches the same word for the same reason. Reporting a skip here would deny minutes of analysis
         // that the run line above it has already recorded as cancelled.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Cancelled);
@@ -508,15 +476,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_UnexpectedFailure_SettlesAndLogsExactlyOneWarning()
     {
-        // Arrange — nothing a pre-warm can foresee, so this one *is* log-worthy.
+        // Nothing a pre-warm can foresee, so this one *is* log-worthy.
         _probe.Fault = new InvalidOperationException("something nobody predicted");
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — it still settles: a fire-and-forget task that faulted silently would leave Finished
+        // It still settles: a fire-and-forget task that faulted silently would leave Finished
         // hanging and take host shutdown's drain with it.
         warmer.Outcome.ShouldBe(WarmUpOutcome.Failed);
         _logs.Warnings.ShouldHaveSingleItem().Exception.ShouldBe(_probe.Fault);
@@ -525,18 +492,16 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task StopAsync_WithARunInFlight_CancelsItAndReturnsWithinTheDrain()
     {
-        // Arrange — a jb mid-analysis when the client disconnects. Cancelling without waiting would leave it
-        // alive holding ReSharper's own cache-generation lock, which outlives our lock file and so is the one
-        // orphan the run lock cannot protect the next session from.
+        // A jb mid-analysis when the client disconnects. Cancelling without waiting would leave it
+        // alive holding ReSharper's own cache-generation lock, which outlives the run lock's file and so is the
+        // one orphan the run lock cannot protect the next session from.
         _probe.BlockUntilCancelled = true;
         using CacheWarmer warmer = BuildWarmer();
         warmer.Start();
         await _probe.Started.WaitAsync(Generous, Ct);
 
-        // Act
         await warmer.StopAsync(Ct).WaitAsync(Generous, Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.Cancelled);
         warmer.Finished.IsCompleted.ShouldBeTrue();
     }
@@ -544,15 +509,13 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task StopAsync_WithNothingEverStarted_ReturnsImmediately()
     {
-        // Arrange — a session that connected but never sent `initialized`, or a host stopped before any
+        // A session that connected but never sent `initialized`, or a host stopped before any
         // client arrived. Waiting out the drain here would add its whole timeout to every such shutdown, so
         // the bound below is shorter than that timeout.
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         await warmer.StopAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct);
 
-        // Assert
         warmer.Outcome.ShouldBe(WarmUpOutcome.NotRun);
     }
 
@@ -660,14 +623,11 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_APassThatRanJb_RecordsTheOutcomeAtInformationWithItsTargetAndDuration()
     {
-        // Arrange
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         LogEntry finished = ShouldHaveSingleOutcomeLine();
         finished.Level.ShouldBe(LogLevel.Information);
         finished.Property("Outcome").ShouldBe(WarmUpOutcome.Warmed);
@@ -678,17 +638,15 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_APassThatFoundNothingToWarm_StillRecordsItsOutcomeAtInformation()
     {
-        // Arrange — the line has to be written on every path, not only the interesting one, or the pairing
+        // The line has to be written on every path, not only the interesting one, or the pairing
         // with the start breaks where the reader most needs it: a pass that did nothing. A server in a
         // repo that is not a .NET one lands here, and nothing else in the log would say so.
         _environment.CurrentDirectory = _environment.CreateTempDirectory();
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         LogEntry finished = ShouldHaveSingleOutcomeLine();
         finished.Level.ShouldBe(LogLevel.Information);
         finished.Property("Outcome").ShouldBe(WarmUpOutcome.NoTarget);
@@ -698,15 +656,12 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_TurnedOff_KeepsItsOutcomeAtDebugBecauseTheStartupLineAlreadySaysSo()
     {
-        // Arrange
         _environment.SetVariable(CacheWarmer.EnableVariable, "off");
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert
         LogEntry finished = ShouldHaveSingleOutcomeLine();
         finished.Level.ShouldBe(LogLevel.Debug);
         finished.Property("Outcome").ShouldBe(WarmUpOutcome.Disabled);
@@ -715,15 +670,14 @@ public sealed class CacheWarmerTests : IDisposable
     [Fact]
     public async Task Start_APassThatRan_TagsEveryLineItCausedWithOneRunId()
     {
-        // Arrange — a pass overlaps a tool call by design, and in one shared log file their cache-state, queue
+        // A pass overlaps a tool call by design, and in one shared log file their cache-state, queue
         // wait and run lines interleave with nothing to tell them apart. The scope is what separates them.
         using CacheWarmer warmer = BuildWarmer();
 
-        // Act
         warmer.Start();
         await warmer.Finished.WaitAsync(Generous, Ct);
 
-        // Assert — every line the pass caused carries the same id, the resolution's and the run's among them.
+        // Every line the pass caused carries the same id, the resolution's and the run's among them.
         IReadOnlyList<LogEntry> entries = _logs.Entries;
         entries.ShouldAllBe(entry => entry.ScopeValue(RunIdScope.PropertyName) != null);
         entries.Select(entry => entry.ScopeValue(RunIdScope.PropertyName)).Distinct().ShouldHaveSingleItem();
@@ -799,7 +753,9 @@ public sealed class CacheWarmerTests : IDisposable
         /// <summary>Gets or sets an exception every non-probe run throws instead of running.</summary>
         public Exception? Fault { get; set; }
 
-        /// <summary>Gets or sets the last run number <see cref="Fault" /> applies to, so a later run can succeed.</summary>
+        /// <summary>
+        ///     Gets or sets the last run number <see cref="Fault" /> applies to, so a later run can succeed.
+        /// </summary>
         public int FaultUntilRun { get; set; } = int.MaxValue;
 
         /// <summary>

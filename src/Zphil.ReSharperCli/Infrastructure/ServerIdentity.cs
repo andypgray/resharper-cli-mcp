@@ -5,10 +5,6 @@ namespace Zphil.ReSharperCli.Infrastructure;
 /// <summary>
 ///     Provides the <see cref="Implementation" /> this server sends as <c>serverInfo</c> on <c>initialize</c>.
 /// </summary>
-/// <remarks>
-///     Shared rather than written at the composition root: a test host builds a host of its own, and a
-///     second literal there would let the handshake a test asserts on drift from the one a client gets.
-/// </remarks>
 internal static class ServerIdentity
 {
     /// <summary>The icon's media type. PNG is the one tier the icons spec requires every client to render.</summary>

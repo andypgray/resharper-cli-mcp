@@ -64,11 +64,10 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void VersionProbe_PrintsTheVersionLineJbLocatorParses()
     {
-        // Act
         ProcessResult probe = JbContractFixture.VersionProbe;
         List<string> versions = VersionLineValues();
 
-        // Assert — JbLocator reads the version off a line starting "Version:", falling back to the whole
+        // JbLocator reads the version off a line starting "Version:", falling back to the whole
         // trimmed output. The fallback would swallow a banner reshuffle silently, reporting a paragraph as a
         // version number, so the line itself is what gets pinned.
         probe.ExitCode.ShouldBe(0);
@@ -79,10 +78,9 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void JbLocator_ResolvesTheVersionTheProbePrinted()
     {
-        // Act
         JbInstallation installation = fixture.Installation;
 
-        // Assert — the discovery path a real call takes lands on the same jb, and reads the same version out
+        // The discovery path a real call takes lands on the same jb, and reads the same version out
         // of it. An empty version here is how a candidate that "worked" but said nothing would look, and a
         // version that is not the banner's "Version:" line is how the whole-output fallback would.
         installation.ExecutablePath.ShouldNotBeNullOrWhiteSpace();
@@ -95,7 +93,7 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void InspectArguments_AreAcceptedInFull()
     {
-        // Assert — InspectService.RunAsync raises a non-zero exit through JbRunner and a missing output file
+        // InspectService.RunAsync raises a non-zero exit through JbRunner and a missing output file
         // itself, so a report that parsed at all is every flag in the argument list being accepted together.
         fixture.Issues.ShouldNotBeEmpty();
 
@@ -109,10 +107,9 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void Sarif_YieldsIssuesTheFormatterCanPointAt()
     {
-        // Act
         IReadOnlyList<InspectIssue> issues = fixture.Issues;
 
-        // Assert — the shape every consumer downstream of SarifParser assumes: a rule id to name, a file that
+        // The shape every consumer downstream of SarifParser assumes: a rule id to name, a file that
         // is rooted (the --absolute-paths contract) and still on disk, and a line to jump to. A URI scheme
         // change or a switch to relative paths would land here rather than as an agent opening nothing.
         issues.ShouldNotBeEmpty();
@@ -125,11 +122,10 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void SeverityToken_WidensTheReportRatherThanSelectingOneTier()
     {
-        // Act
         int suggestions = CountOf(InspectSeverity.Suggestion.ToJbToken());
         int warnings = CountOf(InspectSeverity.Warning.ToJbToken());
 
-        // Assert — --severity=SUGGESTION is a floor, not an exact match: warnings have to come back with the
+        // --severity=SUGGESTION is a floor, not an exact match: warnings have to come back with the
         // suggestions. If it ever became an exact filter, `severity: "Suggestion"` would silently stop
         // reporting the tier callers care most about.
         suggestions.ShouldBeGreaterThan(0);
@@ -140,10 +136,9 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void CleanupWithTheBuiltInProfile_RewritesTheFile()
     {
-        // Act
         CleanupRun run = fixture.BuiltInProfileCleanup;
 
-        // Assert — the profile literal this server falls back to is still one jb knows. An unknown profile is
+        // The profile literal this server falls back to is still one jb knows. An unknown profile is
         // a non-zero exit, which CleanupService restates as a failed pass, so this failing red is the whole
         // default path being gone.
         run.Outcome.Profile.ShouldBe(CleanupService.DefaultProfile);
@@ -154,7 +149,7 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void CleanupWithTheSolutionsDeclaredProfile_RewritesTheFile()
     {
-        // Assert — the declared profile end to end, from the fixture's .DotSettings to a pass jb accepted. jb
+        // The declared profile end to end, from the fixture's .DotSettings to a pass jb accepted. jb
         // never reads SilentCleanupProfile itself, so this is the only thing making a repo's declared narrowing
         // apply to a call that named no profile.
         fixture.Config.CleanupProfile.ShouldBe(JbContractFixture.DeclaredProfile);
@@ -165,13 +160,12 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void IncludePattern_TranslatedFromAnAbsolutePath_Matches()
     {
-        // Arrange — the entry the solution-wide pass was given, which is the form an agent tends to send.
+        // The entry the solution-wide pass was given, which is the form an agent tends to send.
         string absolute = Path.Combine(fixture.Config.SolutionDirectory, JbContractFixture.MisformattedFileName);
 
-        // Act
         string pattern = FilePathList.ToIncludePattern(absolute, fixture.Config.SolutionDirectory);
 
-        // Assert — the translation still produces the spelling jb matches against the solution model, and the
+        // The translation still produces the spelling jb matches against the solution model, and the
         // file it named was rewritten. Its own report echoes the caller's absolute path back untranslated,
         // which is the half a unit test cannot check.
         pattern.ShouldBe("Misformatted.cs");
@@ -182,15 +176,13 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void CleanupThroughTheServersFilter_RewritesWhatTheWholeSolutionDoes()
     {
-        // Arrange
         CleanupRun filtered = fixture.DeclaredProfileCleanup;
         string solutionWide = fixture.SolutionWideCleanup.Evidence.AfterPass.Text
                               ?? throw new InvalidOperationException(fixture.SolutionWideCleanup.Describe());
 
-        // Act
         IReadOnlyList<string> filterProjects = SolutionFilterProjects(fixture.FilterPath);
 
-        // Assert — the filter left the second project out, and jb still found the file through it, by the
+        // The filter left the second project out, and jb still found the file through it, by the
         // anchored include spelling, and rewrote it to the same text a solution-wide pass does.
         filterProjects.ShouldBe(["ContractFixture.csproj"]);
         filtered.ShouldHaveRewrittenTheFile();
@@ -200,10 +192,9 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void CleanupOfAFileAnotherProjectLinks_LoadsTheWholeSolution()
     {
-        // Act
         LinkedUsingProbe probe = fixture.LinkedUsing;
 
-        // Assert — whatever jb makes of the file in one context, the server never narrows it to one.
+        // Whatever jb makes of the file in one context, the server never narrows it to one.
         probe.SolutionWideBecause.ShouldBe(
             "\"Owner/Shared.cs\": Linker/Linker.csproj may compile it too, through Compile Include \"../Owner/Shared.cs\"");
     }
@@ -211,10 +202,9 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public void CleanupThroughAFilterInAnotherDirectory_AppliesTheSolutionsSettings()
     {
-        // Act
         string? filtered = fixture.DeclaredProfileCleanup.Evidence.AfterPass.Text;
 
-        // Assert — the brace style is declared only in the solution's .DotSettings, beside the solution rather
+        // The brace style is declared only in the solution's .DotSettings, beside the solution rather
         // than beside the filter, so jb mounted that file through the filter's solution.path.
         Path.GetDirectoryName(fixture.FilterPath).ShouldNotBe(fixture.Config.SolutionDirectory);
         filtered.ShouldNotBeNull(fixture.DeclaredProfileCleanup.Describe());
@@ -224,7 +214,7 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
     [Fact(Skip = NoJb, SkipUnless = nameof(JbIsInstalled))]
     public async Task ToolsCall_Inspect_ReturnsIssuesNamingAFixtureFile()
     {
-        // Arrange — the production DI graph over the real process seam, so a real jb run reaches an MCP client
+        // The production DI graph over the real process seam, so a real jb run reaches an MCP client
         // end to end. Declared ahead of the harness so it is disposed after it: closing the job while jb was
         // still in it would kill the run this is measuring.
         using ChildProcessLifetime childLifetime = new(new SystemEnvironment(), NullLogger<ChildProcessLifetime>.Instance);
@@ -238,11 +228,10 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
             },
             processRunner: new ProcessRunner(childLifetime, NullLogger<ProcessRunner>.Instance));
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             ResharperTools.InspectToolName, cancellationToken: Ct);
 
-        // Assert — everything the other checks assert one layer at a time has to hold at once for this to.
+        // Everything the other checks assert one layer at a time has to hold at once for this call to succeed.
         string text = result.ShouldHaveSucceeded();
         text.ShouldContain("Unused.cs");
         harness.Logs.Warnings.ShouldBeEmpty();

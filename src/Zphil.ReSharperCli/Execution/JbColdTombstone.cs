@@ -8,9 +8,10 @@ namespace Zphil.ReSharperCli.Execution;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Written by a cache reset and cleared by the first run that succeeds afterwards. Without it, seeding
-///         a cold generation by copying a warm sibling's would undo a reset silently and at once, handing back
-///         the index the user asked to be rid of. An absent cache and an emptied one look identical on disk, so
+///         Written by a cache reset and cleared by the first run that succeeds afterwards, or by the reclaim
+///         of a checkout that no longer exists (<see cref="Clear" />). Without it, seeding a cold generation
+///         by copying a warm sibling's would undo a reset silently and at once, handing back the index the
+///         user asked to be rid of. An absent cache and an emptied one look identical on disk, so
 ///         the intention has to be recorded, and it has to outlive the process that recorded it.
 ///     </para>
 ///     <para>

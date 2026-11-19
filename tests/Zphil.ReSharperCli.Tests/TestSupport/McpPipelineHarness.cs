@@ -89,7 +89,7 @@ internal sealed class McpPipelineHarness : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         // Order matters: closing the client sends EOF, which ends the single-session server's RunAsync and
-        // starts host shutdown. The stop is bounded so a stuck one cannot hang the suite.
+        // starts host shutdown.
         try
         {
             await Client.DisposeAsync();
@@ -152,7 +152,6 @@ internal sealed class McpPipelineHarness : IAsyncDisposable
 
             builder.Logging.CaptureInto(logs);
 
-            // The Program.cs service graph, with the two seams faked.
             builder.Services.AddSingleton<IEnvironment>(environment);
             builder.Services.AddSingleton(processRunner);
             builder.Services.AddSingleton<JbLocator>();
@@ -230,7 +229,9 @@ internal sealed class McpPipelineHarness : IAsyncDisposable
         }
     }
 
-    /// <summary>Stops <paramref name="host" />, bounded so a stuck stop cannot hang the suite, and disposes it.</summary>
+    /// <summary>
+    ///     Stops <paramref name="host" />, bounded so a stuck stop cannot hang the suite, and disposes it.
+    /// </summary>
     private static async Task StopAsync(IHost host)
     {
         using CancellationTokenSource stopTimeout = new(TimeSpan.FromSeconds(30));

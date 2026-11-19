@@ -30,7 +30,7 @@ public sealed class JbSolutionCacheHashTests
     [Fact]
     public void Compute_TheSamePathInAnotherCase_AgreesTheWayTheFilesystemDoes()
     {
-        // Assert — one solution opened as "C:\Repo\App.sln" and as "c:\repo\app.sln" is one solution to
+        // One solution opened as "C:\Repo\App.sln" and as "c:\repo\app.sln" is one solution to
         // Windows, and jb gives it one cache generation. A hash that disagreed would send the second call
         // looking for a directory the first one's run had already filled.
         JbSolutionCacheHash.Compute(@"C:\Repo\APP.sln").ShouldBe(JbSolutionCacheHash.Compute(@"c:\repo\app.sln"));
@@ -39,7 +39,7 @@ public sealed class JbSolutionCacheHashTests
     [Fact]
     public void Compute_OneSolutionNameInTwoDirectories_Differs()
     {
-        // Assert — the hash is of the *path*, so two checkouts of one repository are two cache generations, and
+        // The hash is of the *path*, so two checkouts of one repository are two cache generations, and
         // telling them apart is what JbSolutionCacheHash is for.
         JbSolutionCacheHash.Compute(@"C:\repo\App.sln").ShouldNotBe(JbSolutionCacheHash.Compute(@"C:\other\App.sln"));
     }
@@ -47,7 +47,7 @@ public sealed class JbSolutionCacheHashTests
     [Fact]
     public void Compute_NonAsciiLetters_AreNotFolded()
     {
-        // Assert — the fold covers ASCII A-Z and stops there, so these two paths hash apart. Swapping in
+        // The fold covers ASCII A-Z and stops there, so these two paths hash apart. Swapping in
         // char.ToLowerInvariant would read as a tidy-up and make them agree, which is why the asymmetry is
         // pinned: the recipe has to match jb's, not the one that looks more correct.
         JbSolutionCacheHash.Compute(@"C:\repö\App.sln").ShouldNotBe(JbSolutionCacheHash.Compute(@"C:\repÖ\App.sln"));
@@ -79,15 +79,13 @@ public sealed class JbSolutionCacheHashTests
     [Fact]
     public void FirstGenerationDirectoryName_IsReadBackByTheParserThatFindsGenerations()
     {
-        // Arrange — composer and parser are pinned against each other, not only against literals: a change to
+        // Composer and parser are pinned against each other, not only against literals: a change to
         // either that the other did not follow leaves a directory nothing can find.
         const string solutionPath = "/repo/Zphil.ReSharperCli.slnx";
         string composed = JbSolutionCacheHash.FirstGenerationDirectoryName(solutionPath);
 
-        // Act
         string? parsed = JbCacheGenerations.MatchHash(composed, "Zphil.ReSharperCli");
 
-        // Assert
         parsed.ShouldBe(JbSolutionCacheHash.Compute(solutionPath));
     }
 }

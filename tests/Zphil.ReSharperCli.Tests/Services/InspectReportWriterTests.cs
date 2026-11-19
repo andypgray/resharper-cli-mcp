@@ -26,13 +26,10 @@ public sealed class InspectReportWriterTests : IDisposable
     [Fact]
     public void WriteMarkdown_Succeeds_WritesTheContentBeneathTheReportsDirectory()
     {
-        // Arrange
         InspectReportWriter writer = Writer();
 
-        // Act
         InspectReportOutcome outcome = writer.WriteMarkdown("Found 2 issue(s) across 1 file(s):", "/sln/App.slnx");
 
-        // Assert
         outcome.Failure.ShouldBeNull();
         File.Exists(outcome.Path).ShouldBeTrue();
         File.ReadAllText(outcome.Path).ShouldBe("Found 2 issue(s) across 1 file(s):");
@@ -43,14 +40,12 @@ public sealed class InspectReportWriterTests : IDisposable
     [Fact]
     public void WriteMarkdown_Succeeds_NamesTheFileAfterTheSolution()
     {
-        // Arrange — the name is the only thing distinguishing one solution's reports from another's in a
+        // The name is the only thing distinguishing one solution's reports from another's in a
         // directory shared by every solution this server is pointed at.
         InspectReportWriter writer = Writer();
 
-        // Act
         InspectReportOutcome outcome = writer.WriteMarkdown("body", "/sln/Contoso.Billing.sln");
 
-        // Assert
         string name = Path.GetFileName(outcome.Path);
         name.ShouldStartWith("Contoso.Billing-inspect-");
         name.ShouldEndWith(".md");
@@ -59,15 +54,13 @@ public sealed class InspectReportWriterTests : IDisposable
     [Fact]
     public void WriteMarkdown_TwiceForOneSolution_WritesTwoDistinctFiles()
     {
-        // Arrange — two inspections of one solution within a second is ordinary, so the name cannot be
+        // Two inspections of one solution within a second is ordinary, so the name cannot be
         // derived from the solution and a timestamp alone.
         InspectReportWriter writer = Writer();
 
-        // Act
         InspectReportOutcome first = writer.WriteMarkdown("first", "/sln/App.sln");
         InspectReportOutcome second = writer.WriteMarkdown("second", "/sln/App.sln");
 
-        // Assert
         second.Path.ShouldNotBe(first.Path);
         File.ReadAllText(first.Path).ShouldBe("first");
         File.ReadAllText(second.Path).ShouldBe("second");
@@ -76,17 +69,15 @@ public sealed class InspectReportWriterTests : IDisposable
     [Fact]
     public void WriteMarkdown_AReportPastItsRetention_PrunesItAndKeepsTheFresh()
     {
-        // Arrange — one report backdated past the retention window and one left fresh, both matching the
+        // One report backdated past the retention window and one left fresh, both matching the
         // naming the prune sweeps for.
         string directory = ReportsDirectory();
         string expired = WriteExisting(directory, "Old-inspect-aaaaaaaa.md");
         string fresh = WriteExisting(directory, "Old-inspect-bbbbbbbb.md");
         Expire(expired);
 
-        // Act
         InspectReportOutcome outcome = Writer().WriteMarkdown("body", "/sln/App.sln");
 
-        // Assert
         File.Exists(expired).ShouldBeFalse();
         File.Exists(fresh).ShouldBeTrue();
         File.Exists(outcome.Path).ShouldBeTrue();
@@ -95,16 +86,14 @@ public sealed class InspectReportWriterTests : IDisposable
     [Fact]
     public void WriteMarkdown_AnExpiredFileThatIsNotAReport_LeavesItAlone()
     {
-        // Arrange — the prune runs in a directory named for this server, but it still matches only the names
+        // The prune runs in a directory named for this server, but it still matches only the names
         // this class writes: deleting by age alone would reach anything a user happened to put there.
         string directory = ReportsDirectory();
         string bystander = WriteExisting(directory, "notes.md");
         Expire(bystander);
 
-        // Act
         Writer().WriteMarkdown("body", "/sln/App.sln");
 
-        // Assert
         File.Exists(bystander).ShouldBeTrue();
     }
 
@@ -113,17 +102,15 @@ public sealed class InspectReportWriterTests : IDisposable
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to delete a file held open, which is the failure the prune has to swallow.");
 
-        // Arrange — the guarantee the prune's swallow exists for: housekeeping must never cost the caller
+        // The guarantee the prune's swallow exists for: housekeeping must never cost the caller
         // the report it asked for. An expired file held open is how a delete is made to fail on Windows.
         string directory = ReportsDirectory();
         string expired = WriteExisting(directory, "Old-inspect-cccccccc.md");
         Expire(expired);
         using FileStream held = new(expired, FileMode.Open, FileAccess.Read, FileShare.None);
 
-        // Act
         InspectReportOutcome outcome = Writer().WriteMarkdown("body", "/sln/App.sln");
 
-        // Assert
         outcome.Failure.ShouldBeNull();
         File.ReadAllText(outcome.Path).ShouldBe("body");
     }
@@ -131,17 +118,15 @@ public sealed class InspectReportWriterTests : IDisposable
     [Fact]
     public void WriteMarkdown_ADirectoryItCannotCreate_ReportsTheFailureAndWarnsRatherThanThrowing()
     {
-        // Arrange — a file where the reports directory belongs, which is the portable way to make the
+        // A file where the reports directory belongs, which is the portable way to make the
         // creation fail. By the time this runs a jb inspection has already cost minutes, so the artifact
         // failing must not cost the caller the summary as well.
         File.WriteAllText(Path.Combine(_root, InspectReportWriter.ReportsDirectoryName), "not a directory");
         CapturingLoggerProvider logs = new();
         InspectReportWriter writer = Writer(logs);
 
-        // Act
         InspectReportOutcome outcome = writer.WriteMarkdown("body", "/sln/App.sln");
 
-        // Assert
         outcome.Failure.ShouldNotBeNullOrWhiteSpace();
         outcome.Path.ShouldEndWith(".md"); // still names the file it meant to write
         logs.Warnings.ShouldHaveSingleItem().Message.ShouldContain(outcome.Path);

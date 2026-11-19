@@ -36,16 +36,14 @@ public sealed class ResharperToolsResetCacheTests : IDisposable
     [Fact]
     public async Task ResetCacheAsync_SolutionWithACachedGeneration_DropsItAndReportsTheColdNextCall()
     {
-        // Arrange — end to end through the tool method, discovery included.
+        // End to end through the tool method, discovery included.
         string ours = CacheHomes.PlantGenerationFor(_cacheHome, _solutionPath);
         CacheHomes.PlantGeneration(_cacheHome, "_Other.99.00");
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.ResetCacheAsync(cancellationToken: Ct);
 
-        // Assert
         result.ShouldContain("Dropped 1 ReSharper cache generation(s)");
         result.ShouldContain($"  - {Path.GetFileName(ours)}");
         result.ShouldEndWith("rebuilds the cache from cold, which can take minutes.");
@@ -56,7 +54,7 @@ public sealed class ResharperToolsResetCacheTests : IDisposable
     [Fact]
     public async Task ResetCacheAsync_SolutionPathThatNoLongerExists_ReclaimsItsGenerations()
     {
-        // Arrange — a worktree deleted with its cache still on disk, which nothing else can name: the
+        // A worktree deleted with its cache still on disk, which nothing else can name: the
         // generation is addressed by the hash of the path, and every other tool refuses a path with no file
         // on it. The live checkout's own generation sits in the same cache home under a name differing only
         // in the hash, so this also pins that the reclaim stays inside the path it was given.
@@ -66,10 +64,9 @@ public sealed class ResharperToolsResetCacheTests : IDisposable
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = Tools();
 
-        // Act
         string result = await tools.ResetCacheAsync(removed, cancellationToken: Ct);
 
-        // Assert — dropped, the live checkout's left alone, and no promise about a next call that nobody can
+        // Dropped, the live checkout's left alone, and no promise about a next call that nobody can
         // make.
         result.ShouldContain($"  - {Path.GetFileName(theirs)}");
         result.ShouldEndWith("seeded from a sibling checkout where one is warm.");
@@ -80,15 +77,14 @@ public sealed class ResharperToolsResetCacheTests : IDisposable
     [Fact]
     public async Task ResetCacheAsync_RunsNoJbBeyondTheVersionProbe()
     {
-        // Arrange — a reset is a directory delete, not an analysis. Spending a cold jb run here would double
+        // A reset is a directory delete, not an analysis. Spending a cold jb run here would double
         // the cost of the situation the tool exists to get out of.
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = Tools();
 
-        // Act
         await tools.ResetCacheAsync(cancellationToken: Ct);
 
-        // Assert — the version probe (which is itself an "inspectcode" invocation) and nothing else.
+        // The version probe (which is itself an "inspectcode" invocation) and nothing else.
         await _processRunner.Received(1).AnyRunWith(args => args != null && JbStubs.IsVersionProbe(args));
         await _processRunner.DidNotReceive().AnyRunWith(args => args != null && !JbStubs.IsVersionProbe(args));
     }

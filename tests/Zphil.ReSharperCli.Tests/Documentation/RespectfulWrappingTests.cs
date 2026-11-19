@@ -33,27 +33,23 @@ public sealed class RespectfulWrappingTests
     [Fact]
     public void NuGetPackageDescription_CarriesTheUnofficialNotice()
     {
-        // Act
         string description = ProductCsprojAssertions.ShouldDeclareCsprojElement(
             "Description", "The csproj must declare a <Description> for the NuGet package.");
 
-        // Assert
         description.ShouldContain(Disclaimer);
     }
 
     [Fact]
     public void ReadmeOpeningParagraph_CarriesTheUnofficialNotice()
     {
-        // Arrange
         string readme = RepoRoot.ReadText("README.md");
 
-        // Act — the first prose block, skipping the title, the mcp-name comment, and the badge row.
+        // The first prose block, skipping the title, the mcp-name comment, and the badge row.
         string? openingParagraph = readme
             .ReplaceLineEndings("\n")
             .Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .FirstOrDefault(IsProse);
 
-        // Assert
         openingParagraph
             .ShouldNotBeNull("README.md has no prose block after its title, its mcp-name comment and its badge row.")
             .ShouldContain(Disclaimer);
@@ -75,10 +71,8 @@ public sealed class RespectfulWrappingTests
     [InlineData("mcpb/manifest.json", "/description")]
     public void InstallManifestDescription_CarriesTheUnofficialNotice(string manifestPath, string jsonPointer)
     {
-        // Act
         string? description = RepoManifest.ReadString(manifestPath, jsonPointer);
 
-        // Assert
         string copy = description.ShouldNotBeNull(
             $"{manifestPath}{jsonPointer} must be a string to carry the notice.");
         copy.ShouldContain(
@@ -90,10 +84,8 @@ public sealed class RespectfulWrappingTests
     [Fact]
     public void McpRegistryManifest_CarriesTheUnofficialNoticeWithinTheRegistryCap()
     {
-        // Act
         string description = RepoManifest.ReadString(".mcp/server.json", "/description")!;
 
-        // Assert
         description.ShouldContain(Disclaimer);
 
         // The registry rejects descriptions over 100 characters and counts them as ASCII, so a stray em

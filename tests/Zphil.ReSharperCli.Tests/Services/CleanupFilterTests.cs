@@ -28,14 +28,12 @@ public sealed class CleanupFilterTests : IDisposable
     [Fact]
     public void Decide_FileInAProjectWithAReference_FiltersToTheProjectAndItsReference()
     {
-        // Arrange
         string solution = SolutionFiles.PlantThreeProjects(_root);
         ResolvedConfig config = Configs.Bare(solution, _environment.CreateTempDirectory());
 
-        // Act
         CleanupScope scope = _filter.Decide(config, ["A/Foo.cs"]);
 
-        // Assert — the filter names the solution by its absolute path, so it can live anywhere, and each project
+        // The filter names the solution by its absolute path, so it can live anywhere, and each project
         // as the solution spells it.
         SolutionFilterPlan filter = scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause);
         filter.Path.ShouldBe(_filter.PathFor(solution, config.CacheHome));
@@ -210,14 +208,12 @@ public sealed class CleanupFilterTests : IDisposable
     [InlineData("C/C.csproj", """<ItemGroup><Compile Include="../A/Bar.cs" Link="Bar.cs" /></ItemGroup>""")]
     public void Decide_CompileItemsThatCannotNameTheFile_StillFilter(string project, string body)
     {
-        // Arrange — A's removal and C's link each name a file beside Foo.cs, never Foo.cs itself.
+        // A's removal and C's link each name a file beside Foo.cs, never Foo.cs itself.
         string solution = SolutionFiles.PlantThreeProjects(_root);
         SolutionFiles.PlantSdkProject(_root, project, body);
 
-        // Act
         CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), ["A/Foo.cs"]);
 
-        // Assert
         scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause).ProjectCount.ShouldBe(2);
     }
 
@@ -226,16 +222,14 @@ public sealed class CleanupFilterTests : IDisposable
     [InlineData("A/A.vbproj", "A/Foo.vb")]
     public void Decide_ASourceFileInItsProjectsLanguage_Filters(string project, string file)
     {
-        // Arrange — project A in the row's language, still referencing B.
+        // Project A in the row's language, still referencing B.
         SolutionFiles.PlantThreeProjects(_root);
         SolutionFiles.PlantProject(_root, project, "../B/B.csproj");
         string solution = SolutionFiles.PlantSlnx(_root, "App.slnx", project, "B/B.csproj", "C/C.csproj");
         SolutionFiles.Plant(_root, file);
 
-        // Act
         CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), [file]);
 
-        // Assert
         scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause).ProjectCount.ShouldBe(2);
     }
 
@@ -248,44 +242,38 @@ public sealed class CleanupFilterTests : IDisposable
     [Fact]
     public void PathFor_OneSolutionSpeltInTwoCasesOnWindows_IsOneFilter()
     {
-        // Arrange — a filter is named with the key of the run lock it is written under.
+        // A filter is named with the key of the run lock it is written under.
         Assert.SkipUnless(OperatingSystem.IsWindows(), "the run lock folds case on Windows only");
         string cacheHome = _environment.CreateTempDirectory();
 
-        // Act
         string upper = _filter.PathFor(@"C:\Repo\App.slnx", cacheHome);
         string lower = _filter.PathFor(@"c:\repo\app.slnx", cacheHome);
 
-        // Assert — only the display name keeps the caller's casing.
+        // Only the display name keeps the caller's casing.
         lower.ShouldBe(upper, StringCompareShould.IgnoreCase);
     }
 
     [Fact]
     public void PathFor_TwoCheckoutsOfOneSolution_AreTwoFilters()
     {
-        // Arrange
         string cacheHome = _environment.CreateTempDirectory();
 
-        // Act
         string first = _filter.PathFor(Path.Combine(_root, "one", "App.slnx"), cacheHome);
         string second = _filter.PathFor(Path.Combine(_root, "two", "App.slnx"), cacheHome);
 
-        // Assert
         Path.GetFileName(first).ShouldNotBe(Path.GetFileName(second));
     }
 
     [Fact]
     public void PathFor_OneCheckoutUnderTwoCacheHomes_IsTwoFilters()
     {
-        // Arrange — two sessions on one checkout with different cache homes queue on different locks, so one
+        // Two sessions on one checkout with different cache homes queue on different locks, so one
         // file between them could be rewritten by either while the other's jb reads it.
         string solution = Path.Combine(_root, "App.slnx");
 
-        // Act
         string first = _filter.PathFor(solution, _environment.CreateTempDirectory());
         string second = _filter.PathFor(solution, _environment.CreateTempDirectory());
 
-        // Assert
         Path.GetFileName(first).ShouldNotBe(Path.GetFileName(second));
     }
 }

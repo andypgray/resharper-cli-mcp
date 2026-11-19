@@ -94,7 +94,7 @@ public sealed class JbProgressLinesPropertyTests
             AnyLine().ToArbitrary(),
             line =>
             {
-                // Act & Assert — this runs on the process reader's thread, inside a run the caller is
+                // This runs on the process reader's thread, inside a run the caller is
                 // already waiting on, so an unrecognised line has to be answered rather than thrown at.
                 Should.NotThrow(
                     () => JbProgressLines.Classify(line),
@@ -109,10 +109,9 @@ public sealed class JbProgressLinesPropertyTests
             PaddedLine().ToArbitrary(),
             testCase =>
             {
-                // Act
                 JbProgressStep? padded = JbProgressLines.Classify(testCase.Padded);
 
-                // Assert — the padding is what a redirected console, an indented line or a stray carriage
+                // The padding is what a redirected console, an indented line or a stray carriage
                 // return adds, and none of it is a claim about the run.
                 padded.ShouldBe(
                     JbProgressLines.Classify(testCase.Line),
@@ -134,12 +133,11 @@ public sealed class JbProgressLinesPropertyTests
             ProfileName().ToArbitrary(),
             (fileName, profileName) =>
             {
-                // Act
                 JbProgressStep? analyzed = JbProgressLines.Classify(JbProgressLines.AnalyzingFilePrefix + fileName);
                 JbProgressStep? inspected = JbProgressLines.Classify(JbProgressLines.InspectingFilePrefix + fileName);
                 JbProgressStep? cleaning = JbProgressLines.Classify(JbProgressLines.CleaningPhasePrefix + profileName);
 
-                // Assert — a per-file line has to count for any file name jb can print, because the count is
+                // A per-file line has to count for any file name jb can print, because the count is
                 // what a heartbeat reports and a name it silently skips reads as a stalled run.
                 analyzed.ShouldBe(
                     new JbProgressStep(JbRunPhase.Analyzing, true),

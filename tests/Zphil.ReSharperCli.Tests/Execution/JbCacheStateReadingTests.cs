@@ -36,10 +36,8 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [Fact]
     public void Read_NothingOnDisk_IsCold()
     {
-        // Act
         JbCacheState state = Read();
 
-        // Assert
         state.Kind.ShouldBe(JbCacheKind.Cold);
         state.Generations.ShouldBeEmpty();
         state.ResetRecorded.ShouldBeFalse();
@@ -48,13 +46,10 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [Fact]
     public void Read_AfterAReset_IsColdWithTheResetRecorded()
     {
-        // Arrange
         JbColdTombstone.Write(SolutionPath, _cacheHome, NullLogger.Instance);
 
-        // Act
         JbCacheState state = Read();
 
-        // Assert
         state.Kind.ShouldBe(JbCacheKind.Cold);
         state.ResetRecorded.ShouldBeTrue();
     }
@@ -62,13 +57,10 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [Fact]
     public void Read_AGenerationThisBuildLeftWarm_IsWarmAndNamesIt()
     {
-        // Arrange
         string generation = CacheHomes.PlantWarmDonor(_cacheHome, SolutionPath, ThisJb);
 
-        // Act
         JbCacheState state = Read();
 
-        // Assert
         state.Kind.ShouldBe(JbCacheKind.Warm);
         state.Generations.ShouldBe([Path.GetFileName(generation)]);
         state.WarmMarkerAge.ShouldNotBeNull();
@@ -78,13 +70,10 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [Fact]
     public void Read_ColdWithAColdRunRecorded_CarriesWhatThatRunTook()
     {
-        // Arrange
         JbCostRecord.Stamp(SolutionPath, _cacheHome, "inspectcode", JbCostBand.Cold, SevenMinutes, NullLogger.Instance);
 
-        // Act
         JbCacheState state = Read();
 
-        // Assert
         state.LastComparableCost.ShouldBe(SevenMinutes);
     }
 
@@ -93,13 +82,11 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [InlineData(null)]
     public void Read_ColdWithOnlyAnotherKindOfRunRecorded_CarriesNoFigure(string? comparableRun)
     {
-        // Arrange — an inspection's cold figure, read for a cleanup, and for a run nothing is comparable with.
+        // An inspection's cold figure, read for a cleanup, and for a run nothing is comparable with.
         JbCostRecord.Stamp(SolutionPath, _cacheHome, "inspectcode", JbCostBand.Cold, SevenMinutes, NullLogger.Instance);
 
-        // Act
         JbCacheState state = Read(comparableRun);
 
-        // Assert
         state.Kind.ShouldBe(JbCacheKind.Cold);
         state.LastComparableCost.ShouldBeNull();
     }
@@ -107,14 +94,12 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [Fact]
     public void Read_WarmWithAColdRunRecorded_CarriesNoFigure()
     {
-        // Arrange — a warm state falls in no band, so the cold figure beside it predicts nothing about it.
+        // A warm state falls in no band, so the cold figure beside it predicts nothing about it.
         CacheHomes.PlantWarmDonor(_cacheHome, SolutionPath, ThisJb);
         JbCostRecord.Stamp(SolutionPath, _cacheHome, "inspectcode", JbCostBand.Cold, SevenMinutes, NullLogger.Instance);
 
-        // Act
         JbCacheState state = Read();
 
-        // Assert
         state.Kind.ShouldBe(JbCacheKind.Warm);
         state.LastComparableCost.ShouldBeNull();
     }
@@ -134,27 +119,24 @@ public sealed class JbCacheStateReadingTests : IDisposable
     [Fact]
     public void TryMeasure_TwoGenerations_TotalsEveryFileInBothTrees()
     {
-        // Arrange — files nested below the generation's own directory, as jb leaves them, so a walk that read
+        // Files nested below the generation's own directory, as jb leaves them, so a walk that read
         // only the top level would come up short.
         PlantFile("_App.1.00", Path.Combine("Db", "CURRENT"), 5);
         PlantFile("_App.1.01", Path.Combine("Db", "CURRENT"), 7);
         PlantFile("_App.1.01", Path.Combine("Db", "Deep", "blob"), 100);
         JbCacheState state = new(["_App.1.00", "_App.1.01"], null, false, false);
 
-        // Act
         (long Bytes, int Files)? measured = state.TryMeasure(_cacheHome);
 
-        // Assert
         measured.ShouldBe((112L, 3));
     }
 
     [Fact]
     public void TryMeasure_AGenerationNoLongerOnDisk_MeasuresNothingRatherThanThrowing()
     {
-        // Arrange — the measurement only feeds a Debug line, so a walk that fails must not fail the run.
+        // The measurement only feeds a Debug line, so a walk that fails must not fail the run.
         JbCacheState state = new(["_App.1.00"], null, false, false);
 
-        // Act and assert
         state.TryMeasure(_cacheHome).ShouldBeNull();
     }
 

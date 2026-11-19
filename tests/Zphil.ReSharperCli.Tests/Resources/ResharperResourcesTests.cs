@@ -32,13 +32,11 @@ public sealed class ResharperResourcesTests
     [InlineData(ResharperResources.SetupGuideUri, ResharperResources.SetupGuideName)]
     public async Task ListResources_AdvertisesTheGuideAsADirectResource(string uri, string name)
     {
-        // Arrange
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
 
-        // Act — resources/list carries only direct resources; a URI with no {param} must land here.
+        // resources/list carries only direct resources; a URI with no {param} must land here.
         IList<McpClientResource> resources = await harness.Client.ListResourcesAsync(cancellationToken: Ct);
 
-        // Assert
         resources.Select(resource => (resource.Uri, resource.Name)).ShouldContain((uri, name));
     }
 
@@ -47,14 +45,12 @@ public sealed class ResharperResourcesTests
     [InlineData(ResharperResources.SetupGuideUri)]
     public async Task ReadResource_ServesTheGuideAsOneMarkdownText(string uri)
     {
-        // Arrange
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         string expected = GuideAt(uri);
 
-        // Act
         ReadResourceResult result = await harness.Client.ReadResourceAsync(uri, cancellationToken: Ct);
 
-        // Assert — a string-returning resource method maps to one TextResourceContents.
+        // A string-returning resource method maps to one TextResourceContents.
         var contents = result.Contents.ShouldHaveSingleItem().ShouldBeOfType<TextResourceContents>();
         contents.MimeType.ShouldBe("text/markdown");
         contents.Text.ShouldBe(expected);
@@ -63,10 +59,8 @@ public sealed class ResharperResourcesTests
     [Fact]
     public void ConfigurationGuide_CarriesItsLoadBearingAnchors()
     {
-        // Act
         string text = ResharperResources.ConfigurationGuide();
 
-        // Assert
         text.ShouldContain("but cleanup still changes my code"); // inspect-axis suppression that does NOT stop cleanup
         text.ShouldContain("with no neutral \"leave alone\" value"); // the binary argument-style gotcha with no leave-alone value
         text.ShouldContain("applies `.editorconfig` from the source tree, with no flag"); // jb auto-honors it from the tree
@@ -80,10 +74,8 @@ public sealed class ResharperResourcesTests
     [Fact]
     public void SetupGuide_CarriesItsLoadBearingAnchors()
     {
-        // Act
         string text = ResharperResources.SetupGuide();
 
-        // Assert
         text.ShouldContain("JetBrains.ReSharper.GlobalTools"); // the install command for the missing jb
         text.ShouldContain("without a restart"); // a jb updated in place is picked up by the next call
         text.ShouldContain("no parent walk"); // solution discovery is top-level only
@@ -140,9 +132,10 @@ public sealed class ResharperResourcesTests
         text.ShouldContain(RunIdScope.OutsideARun); // the run column on a line belonging to no run
     }
 
-    // The full set the server reads, hardcoded because the product spells these in several places with no
-    // single list to reflect over, so a variable added to the product needs a row here too. MAX_MCP_OUTPUT_TOKENS is set by the MCP client rather than the user, and still needs
-    // documenting because it is what caps a truncated result.
+    // The variables that configure the server, hardcoded because the product spells these in several
+    // places with no single list to reflect over, so a variable added to the product needs a row here too.
+    // MAX_MCP_OUTPUT_TOKENS is set by the MCP client rather than the user, and still needs documenting because
+    // it is what caps a truncated result.
     [Theory]
     [InlineData("JB_SOLUTION_PATH")]
     [InlineData("JB_SETTINGS_PATH")]
@@ -157,8 +150,8 @@ public sealed class ResharperResourcesTests
     [InlineData("MAX_MCP_OUTPUT_TOKENS")]
     public void SetupGuide_DocumentsEveryEnvironmentVariable(string variable)
     {
-        // Assert — the always-resident server instructions name no variable, so the setup guide is each one's
-        // only agent-facing home, and a variable missing there is invisible to every agent.
+        // The always-resident server instructions name no variable, so the setup guide is the one
+        // agent-facing place that documents every one of them.
         ResharperResources.SetupGuide().ShouldContain(variable);
     }
 

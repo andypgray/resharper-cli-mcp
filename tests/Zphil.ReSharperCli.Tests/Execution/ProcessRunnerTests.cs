@@ -39,7 +39,9 @@ public sealed class ProcessRunnerTests : IDisposable
     /// </summary>
     private static readonly TimeSpan OrphanHoldsPipeFor = ParentStartBudget * 4;
 
-    /// <summary>How early a timer can fire against the stopwatch: the system clock's tick, with room to spare.</summary>
+    /// <summary>
+    ///     How early a timer can fire against the stopwatch: the system clock's tick, with room to spare.
+    /// </summary>
     private static readonly TimeSpan TimerSlack = TimeSpan.FromMilliseconds(500);
 
     private readonly ChildProcessLifetime _lifetime = new(new SystemEnvironment(), NullLogger<ChildProcessLifetime>.Instance);
@@ -66,13 +68,10 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_SuccessfulCommand_ReturnsZeroExitAndCapturesStdout()
     {
-        // Arrange
         ProcessRunner runner = Runner();
 
-        // Act
         ProcessResult result = await runner.RunAsync("dotnet", ["--version"], GenerousTimeout, TestContext.Current.CancellationToken);
 
-        // Assert
         result.ExitCode.ShouldBe(0);
         result.StandardOutput.ShouldNotBeNullOrWhiteSpace();
     }
@@ -80,29 +79,25 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_NonZeroExit_ReturnsExitCodeWithoutThrowing()
     {
-        // Arrange
         ProcessRunner runner = Runner();
         (string fileName, string[] arguments) = ExitWithCodeCommand(7);
 
-        // Act
         ProcessResult result = await runner.RunAsync(fileName, arguments, GenerousTimeout, TestContext.Current.CancellationToken);
 
-        // Assert
         result.ExitCode.ShouldBe(7);
     }
 
     [Fact]
     public async Task RunAsync_ProcessExceedsTimeout_ThrowsProcessTimeoutException()
     {
-        // Arrange
         ProcessRunner runner = Runner();
         (string fileName, string[] arguments) = SleepThirtySecondsCommand();
 
-        // Act — the distinct type is what lets the caller that chose the timeout recognise its own cap and
+        // The distinct type is what lets the caller that chose the timeout recognise its own cap and
         // restate it; a plain UserErrorException would leave the mechanical message as the last word.
         var exception = await Should.ThrowAsync<ProcessTimeoutException>(() => runner.RunAsync(fileName, arguments, TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
 
-        // Assert — the name is the caller's, not the platform wrapper's: on Linux this spawn is setpriv, and
+        // The name is the caller's, not the platform wrapper's: on Linux this spawn is setpriv, and
         // a message saying so would name a program nothing above here has ever heard of.
         exception.ShouldBeAssignableTo<UserErrorException>();
         exception.Message.ShouldContain("timed out after 2 seconds");
@@ -112,7 +107,7 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_OrphanHoldsBothPipes_ReturnsAtTheCapWithWhatWasWrittenBeforeIt()
     {
-        // Arrange — the parent writes a line to each pipe and exits at once, leaving a background child holding
+        // The parent writes a line to each pipe and exits at once, leaving a background child holding
         // both pipes open past the cap. The drain after the exit is bounded by the same cap, so the call returns
         // at the cap rather than blocking until EOF, and still carries what the parent wrote before it.
         ProcessRunner runner = Runner();
@@ -122,14 +117,13 @@ public sealed class ProcessRunnerTests : IDisposable
             OrphanHoldsPipeFor, writtenToStandardOutput, writtenToStandardError);
         var stopwatch = Stopwatch.StartNew();
 
-        // Act
         Task<ProcessResult> running = runner.RunAsync(
             fileName, arguments, ParentStartBudget, TestContext.Current.CancellationToken);
         await Should.NotThrowAsync(
             running, "the parent did not start and exit inside its budget: a slow start, not a drain hang");
         stopwatch.Stop();
 
-        // Assert — both pipes are awaited together, so the timing cannot say which of them was held; each
+        // Both pipes are awaited together, so the timing cannot say which of them was held; each
         // pipe's own line is what shows its drain kept what was read before the cap.
         ProcessResult result = await running;
         result.ExitCode.ShouldBe(0);
@@ -150,17 +144,15 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_WithALineObserver_HandsOverEachLineWithoutItsCarriageReturn()
     {
-        // Arrange — three CRLF lines from a real child over a real pipe, because what this is testing is chunk
+        // Three CRLF lines from a real child over a real pipe, because what this is testing is chunk
         // boundaries and line endings, and a fake stream would supply neither.
         ProcessRunner runner = Runner();
         List<string> lines = [];
         (string fileName, string[] arguments) = PrintLinesCommand(["Analyzing files", "Analyzing A.cs", "Analyzing B.cs"]);
 
-        // Act
         ProcessResult result = await runner.RunAsync(
             fileName, arguments, GenerousTimeout, TestContext.Current.CancellationToken, lines.Add);
 
-        // Assert
         result.ExitCode.ShouldBe(0);
         lines.ShouldBe(["Analyzing files", "Analyzing A.cs", "Analyzing B.cs"]);
     }
@@ -168,15 +160,13 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_WithALineObserver_StillCapturesTheWholeOutput()
     {
-        // Arrange — observing must not consume: a failed run's message quotes the captured text.
+        // Observing must not consume: a failed run's message quotes the captured text.
         ProcessRunner runner = Runner();
         (string fileName, string[] arguments) = PrintLinesCommand(["first", "second"]);
 
-        // Act
         ProcessResult result = await runner.RunAsync(
             fileName, arguments, GenerousTimeout, TestContext.Current.CancellationToken, _ => { });
 
-        // Assert
         result.StandardOutput.ShouldContain("first");
         result.StandardOutput.ShouldContain("second");
     }
@@ -184,7 +174,7 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_ALineLongerThanOneRead_ArrivesWholeRatherThanInPieces()
     {
-        // Arrange — reads come off the pipe ProcessRunner.ReadChunkChars at a time and the payload is longer
+        // Reads come off the pipe ProcessRunner.ReadChunkChars at a time and the payload is longer
         // than one read, so the line is guaranteed to straddle a boundary. Without the carry, the observer would
         // see the line's tail handed over as a line of its own.
         ProcessRunner runner = Runner();
@@ -192,10 +182,9 @@ public sealed class ProcessRunnerTests : IDisposable
         (string fileName, string[] arguments) = PrintLinesCommand([$"Analyzing {payload}", "Analyzing B.cs"]);
         List<string> lines = [];
 
-        // Act
         await runner.RunAsync(fileName, arguments, GenerousTimeout, TestContext.Current.CancellationToken, lines.Add);
 
-        // Assert — the long line is cut at ProcessRunner.MaxCarriedLineChars (a stream with no newline at all
+        // The long line is cut at ProcessRunner.MaxCarriedLineChars (a stream with no newline at all
         // must not grow the carry without limit), but it is still one line: a tail handed over as a line of its
         // own carries no prefix.
         lines.Select(line => line.StartsWith("Analyzing ", StringComparison.Ordinal)).ShouldBe([true, true]);
@@ -206,12 +195,11 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_AnObserverThatThrows_DoesNotStopTheRunOrTheDrain()
     {
-        // Arrange — the observer runs on the loop that keeps the child from blocking on a full pipe, so a
+        // The observer runs on the loop that keeps the child from blocking on a full pipe, so a
         // throw there must not be able to wedge or fail the run.
         ProcessRunner runner = Runner();
         (string fileName, string[] arguments) = PrintLinesCommand(["first", "second"]);
 
-        // Act
         ProcessResult result = await runner.RunAsync(
             fileName,
             arguments,
@@ -219,7 +207,6 @@ public sealed class ProcessRunnerTests : IDisposable
             TestContext.Current.CancellationToken,
             _ => throw new InvalidOperationException("the client went away"));
 
-        // Assert
         result.ExitCode.ShouldBe(0);
         result.StandardOutput.ShouldContain("second");
     }
@@ -227,10 +214,9 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_MissingExecutable_ThrowsWin32Exception()
     {
-        // Arrange
         ProcessRunner runner = Runner();
 
-        // Act / Assert — unchanged by the wrapper, which declines a command it cannot resolve, so a missing
+        // Unchanged by the wrapper, which declines a command it cannot resolve, so a missing
         // executable still throws the way it does unwrapped.
         await Should.ThrowAsync<Win32Exception>(() => runner.RunAsync("this-executable-does-not-exist-9f3a1c", [], GenerousTimeout, TestContext.Current.CancellationToken));
     }
@@ -238,17 +224,16 @@ public sealed class ProcessRunnerTests : IDisposable
     [Fact(Skip = "The job object is a Windows primitive.", SkipUnless = nameof(OnWindows))]
     public async Task RunAsync_OnWindows_BindsTheChildToTheJobThatDiesWithThisServer()
     {
-        // Arrange — its own lifetime, because the line naming the binding is written by the lifetime rather
+        // Its own lifetime, because the line naming the binding is written by the lifetime rather
         // than by the runner.
         CapturingLoggerProvider logs = new();
         using ChildProcessLifetime lifetime = new(new SystemEnvironment(), Logs.For<ChildProcessLifetime>(logs));
         ProcessRunner runner = new(lifetime, NullLogger<ProcessRunner>.Instance);
         (string fileName, string[] arguments) = ExitWithCodeCommand(0);
 
-        // Act
         await runner.RunAsync(fileName, arguments, GenerousTimeout, TestContext.Current.CancellationToken);
 
-        // Assert — a child bound to the job dies with this server however it dies. Without the line, the one
+        // A child bound to the job dies with this server however it dies. Without the line, the one
         // question a field log cannot answer is whether a particular spawn was covered.
         LogEntry spawned = logs.ShouldHaveSingleLineWith("OrphanGuard");
         spawned.Property("OrphanGuard").ShouldBe(ChildProcessLifetime.KillOnJobClose);

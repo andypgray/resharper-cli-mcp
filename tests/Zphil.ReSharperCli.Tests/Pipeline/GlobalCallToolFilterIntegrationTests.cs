@@ -26,16 +26,14 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task CallTool_UserError_ReturnsErrorResultAndLogsNothing()
     {
-        // Arrange — cleanup with an empty file list throws UserErrorException before touching jb.
+        // Cleanup with an empty file list throws UserErrorException before touching jb.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync(
             "resharper_cleanup",
             new Dictionary<string, object?> { ["files"] = Array.Empty<string>() },
             cancellationToken: Ct);
 
-        // Assert — surfaced as an error result with the exact message, and the filter stayed silent.
         result.ShouldHaveFailed().ShouldBe("At least one file must be specified.");
         harness.Logs.Warnings.ShouldBeEmpty();
     }
@@ -43,16 +41,14 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task CallTool_UnexpectedError_LogsExactlyOneWarningNamingTheTool()
     {
-        // Arrange — jb is found (probe succeeds) and a solution is present, so the tool reaches the
+        // jb is found (probe succeeds) and a solution is present, so the tool reaches the
         // inspectcode run; that run throws a non-UserError exception, which must escape the tool method.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
         harness.Environment.PlantSolution("App.sln");
         RouteJb(harness.ProcessRunner, _ => throw new IOException("SARIF output target vanished"));
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync("resharper_inspect", cancellationToken: Ct);
 
-        // Assert — surfaced as an error, and logged exactly once as a warning that names the tool.
         result.ShouldHaveFailed();
         LogEntry warning = harness.Logs.Warnings.ShouldHaveSingleItem();
         warning.Message.ShouldContain("resharper_inspect");
@@ -63,7 +59,7 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task CallTool_SuccessOverBudget_TruncatesWithInspectHintAndLogsNothing()
     {
-        // Arrange — a 40-token budget (100-char cap) against the 3-issue fixture forces truncation even
+        // A 40-token budget (100-char cap) against the 3-issue fixture forces truncation even
         // after progressive reduction: the reduction note alone is longer than 100 characters and counts
         // toward the fit check, so no reduced level can fit. The renderer therefore bottoms out at Minimal, a
         // single line with no newline before the cap, and the truncator cuts at the cap itself.
@@ -73,10 +69,8 @@ public sealed class GlobalCallToolFilterIntegrationTests
         string sarif = Fixtures.ReadSarif("inspect-sample.json");
         RouteJb(harness.ProcessRunner, arguments => JbStubs.Succeed(arguments, sarif));
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync("resharper_inspect", cancellationToken: Ct);
 
-        // Assert — a successful result, truncated, carrying the inspect-only narrowing hint, unlogged.
         string text = result.ShouldHaveSucceeded();
         text.ShouldStartWith("Found 3 issue(s) across 2 file(s)."); // Minimal's header, cut at the cap not mid-word
         text.ShouldContain("--- RESPONSE TRUNCATED ---");
@@ -87,7 +81,7 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task CallTool_InspectOverBudget_ReducesDetailInsteadOfTruncating()
     {
-        // Arrange — a 600-token budget (1,500-char cap) against a fixture shaped like a solution-wide run:
+        // A 600-token budget (1,500-char cap) against a fixture shaped like a solution-wide run:
         // 24 issues of one rule with distinct messages across 2 files, plus 2 others. Listed in full it
         // overflows the budget; collapsing the repeated rule to one line per file brings it inside. This
         // proves the tool -> renderer -> filter wiring end to end.
@@ -97,10 +91,9 @@ public sealed class GlobalCallToolFilterIntegrationTests
         string sarif = Fixtures.ReadSarif("inspect-repetitive.json");
         RouteJb(harness.ProcessRunner, arguments => JbStubs.Succeed(arguments, sarif));
 
-        // Act
         CallToolResult result = await harness.Client.CallToolAsync("resharper_inspect", cancellationToken: Ct);
 
-        // Assert — reduced, not chopped: every issue still counted, every file still named, nothing logged.
+        // Reduced, not chopped: every issue still counted, every file still named, nothing logged.
         string text = result.ShouldHaveSucceeded();
         text.ShouldStartWith("Found 26 issue(s) across 2 file(s):");
         text.ShouldContain("--- DETAIL REDUCED ---");
@@ -159,10 +152,8 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task Initialize_NegotiatedServerInfo_IdentifiesResharperCliMcp()
     {
-        // Arrange / Act
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
 
-        // Assert — ServerInfo.Name identifies the server; the embedded instructions come across non-empty.
         Implementation serverInfo = harness.Client.ServerInfo.ShouldNotBeNull();
         serverInfo.Name.ShouldBe("resharper-cli-mcp");
         harness.Client.ServerInstructions.ShouldNotBeNullOrEmpty();
@@ -171,10 +162,9 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task Initialize_NegotiatedServerInfo_CarriesTheIconAcrossTheHandshake()
     {
-        // Arrange / Act
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
 
-        // Assert — the icon is only worth embedding if it survives serialization and the client's own
+        // The icon is only worth embedding if it survives serialization and the client's own
         // parse. ServerIdentityTests pins what goes in; this pins what a client is handed.
         Implementation serverInfo = harness.Client.ServerInfo.ShouldNotBeNull();
         Icon icon = serverInfo.Icons.ShouldHaveSingleItem();
@@ -185,7 +175,7 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task CallTool_CancelledMidRun_StopsJbAndIsLoggedOnlyByTheSdk()
     {
-        // Arrange — a jb run parked mid-analysis, so cancellation lands while the call is in flight. The
+        // A jb run parked mid-analysis, so cancellation lands while the call is in flight. The
         // request carries an id of the test's own choosing, because cancelling a call the way a real client
         // does means naming the request to cancel.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
@@ -202,7 +192,7 @@ public sealed class GlobalCallToolFilterIntegrationTests
             cancellationToken: Ct).AsTask();
         await started.Task.WaitAsync(Generous, Ct);
 
-        // Act — what an interrupted client sends. Cancelling the client's own token does not do this: the
+        // What an interrupted client sends. Cancelling the client's own token does not do this: the
         // SDK's client never emits notifications/cancelled, so it would abandon the call locally and leave
         // the server running to completion, which is not the situation this pins.
         await harness.Client.SendNotificationAsync(
@@ -210,7 +200,7 @@ public sealed class GlobalCallToolFilterIntegrationTests
             new CancelledNotificationParams { RequestId = requestId, Reason = "user interrupted" },
             cancellationToken: Ct);
 
-        // Assert — the request fails rather than answering, which is the correct protocol outcome, and the
+        // The request fails rather than answering, which is the correct protocol outcome, and the
         // cancellation reached all the way down: jb is stopped rather than left running behind an
         // abandoned call.
         await Should.ThrowAsync<OperationCanceledException>(() => call);

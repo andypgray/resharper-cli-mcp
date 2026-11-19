@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The server deletes the ReSharper cache of a checkout that no longer exists. A deleted worktree or clone
+  used to leave its cache generation in the cache home until `resharper_reset_cache` was called with the old
+  solution path. When a client connects, the server reads the solution paths its successful runs recorded and
+  removes the generations, forks included, of each checkout it can prove is gone.
+  `RESHARPER_MCP_CACHE_RECLAIM=off` turns it off. A missing solution file is not the proof: the solution's
+  directory must be absent, the nearest directory above it that still exists must list at least one entry, no
+  spelling of the path that differs only in case may reach the missing directory, since `jb` gives such paths
+  one cache, and the last successful run against the path must be at least 24 hours old.
+  An unmounted drive, a disconnected share or an unreadable directory therefore leaves the cache alone. A
+  generation whose run recorded no path is still reclaimed only by `resharper_reset_cache`. A cache home shared
+  between machines can read another machine's checkout as gone, which costs that machine a cold or seeded
+  run; the setup guide names the limit and the two ways round it.
+
+### Fixed
+
+- Seeding a new checkout's cache reads the donor's record again once it holds the donor's lock, and declines
+  a donor that record no longer names. A donor chosen just before a cache reset took that lock could
+  otherwise be copied after the reset had deleted part of it.
+
 ## [1.8.1] - 2026-11-15
 
 ### Changed

@@ -12,7 +12,7 @@ An agent can run `jb` from a shell. It then gets a report file that can list tho
 
 - Issues come back as markdown grouped by file, re-rendered at lower detail until they fit the client's output budget.
 - `jb cleanupcode` runs `Built-in: Full Cleanup` unless it is given `--profile`, whatever the solution's settings say. The server passes the profile the solution names under `SilentCleanupProfile`, and reports which files cleanup changed.
-- The cache is warmed when a client connects, unless `RESHARPER_MCP_PREWARM=off`. A new worktree or clone is seeded from another checkout's warm cache.
+- The cache is warmed when a client connects, unless `RESHARPER_MCP_PREWARM=off`. A new worktree or clone is seeded from another checkout's warm cache, and the cache of one that has been deleted is removed when a client next connects, unless `RESHARPER_MCP_CACHE_RECLAIM=off`.
 - Runs are queued, because otherwise a second concurrent `jb` on one solution builds a cold cache of its own. 
 - A run reports progress every ten seconds, with the elapsed time and the cap.
 
@@ -118,6 +118,7 @@ Set these in the client config's `env` block. All are optional. The `JB_` variab
 | `JB_EXTENSION_SOURCE` | `jb`'s own | Custom NuGet source for those plugins. |
 | `RESHARPER_MCP_TIMEOUT_SECS` | `600` | Cap in seconds on one `jb` run, and on the wait for one already in flight, clamped to 60–86,400. |
 | `RESHARPER_MCP_PREWARM` | on | `off` disables the cache pre-warm when a client connects. |
+| `RESHARPER_MCP_CACHE_RECLAIM` | on | `off` keeps the cache of a worktree or clone that no longer exists, which the server otherwise deletes when a client connects. |
 | `RESHARPER_MCP_CLEANUP_FILTER` | on | `off` makes every cleanup load the whole solution rather than a solution filter of the files' projects. |
 | `RESHARPER_MCP_LOG_LEVEL` | `Warning` | Level for the rolling file log: `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. The Microsoft names `Trace` and `Critical` also work, and any value it does not recognise falls back to `Warning`. |
 | `MAX_MCP_OUTPUT_TOKENS` | 25,000 characters | Client output budget that responses are reduced to fit, at 2.5 characters per token. |

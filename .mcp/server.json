@@ -74,6 +74,12 @@
           "isSecret": false
         },
         {
+          "name": "RESHARPER_MCP_CACHE_RECLAIM",
+          "description": "Set to off to keep the caches of checkouts that no longer exist, which the server otherwise deletes when a client connects.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "RESHARPER_MCP_CLEANUP_FILTER",
           "description": "Set to off to run every cleanup against the whole solution rather than a filter of the files' projects.",
           "isRequired": false,

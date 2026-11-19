@@ -88,6 +88,15 @@ internal static class JbRunners
         return Reset(Lock(cap, logs), Yield(logs), logs, heartbeat);
     }
 
+    /// <summary>
+    ///     Builds a cache reclaimer on the caller's lock and yield, sharing them with a runner or a reset as the
+    ///     composition root does.
+    /// </summary>
+    public static CacheReclaimer Reclaimer(JbRunLock runLock, JbRunYield runYield, ILoggerFactory? logs = null)
+    {
+        return new CacheReclaimer(runLock, runYield, Logs.For<CacheReclaimer>(logs));
+    }
+
     public static JbRunner Create(IProcessRunner processRunner, TimeSpan? cap = null, ILoggerFactory? logs = null)
     {
         return Create(processRunner, Lock(cap, logs), cap, logs);

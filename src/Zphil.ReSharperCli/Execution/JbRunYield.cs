@@ -38,15 +38,23 @@ internal sealed class JbRunYield(ILogger<JbRunYield> logger)
     private int _foregroundCallers;
 
     /// <summary>
-    ///     The speculative run in flight, published so a caller the user is waiting on can reclaim the cache
+    ///     The speculative work in flight, published so a caller the user is waiting on can reclaim the cache
     ///     generation instead of queueing behind work nobody asked for.
     /// </summary>
     /// <remarks>
-    ///     A published claim's token source is never disposed: a foreground caller that has taken the reference
-    ///     may be about to cancel it, and closing that window would need a lock held across a cancellation that
-    ///     can tree-kill a process on the caller's thread. That leaves one undisposed linked source per
-    ///     speculative pass, which stays bounded as long as passes recur only on a foreground timeout, never on
-    ///     a timer.
+    ///     <para>
+    ///         One slot, so one claimant at a time is the claimants' invariant to keep: a second claim replaces
+    ///         the first without cancelling it, and the first can then no longer be stood down. The pre-warm
+    ///         run and the reclaim sweep are steps of one <c>CacheWarmer</c> pass, which is what keeps them from
+    ///         overlapping.
+    ///     </para>
+    ///     <para>
+    ///         A published claim's token source is never disposed: a foreground caller that has taken the
+    ///         reference may be about to cancel it, and closing that window would need a lock held across a
+    ///         cancellation that can tree-kill a process on the caller's thread. That leaves one undisposed
+    ///         linked source per claim, which stays bounded as long as passes recur only on a foreground
+    ///         timeout, never on a timer.
+    ///     </para>
     /// </remarks>
     private SpeculativeRun? _speculativeRun;
 
@@ -115,14 +123,14 @@ internal sealed class JbRunYield(ILogger<JbRunYield> logger)
             speculative.Cancel();
 
             // Information, unlike the refusal above, because this one costs the caller time it cannot
-            // otherwise account for: the lease drops only once the killed jb tree has been reaped, so the
-            // call can spend seconds on the lock after this, and nothing else in the log would say why.
+            // otherwise account for: a pre-warm's lease drops only once the killed jb tree has been reaped, so
+            // the call can spend seconds queueing after this, and nothing else in the log would say why.
             logger.LogInformation(
-                "Took the ReSharper cache generation back from the background pre-warm for a call the user is waiting on");
+                "Stood this server's background cache work down for a call the user is waiting on");
         }
         catch (Exception exception)
         {
-            logger.LogWarning(exception, "Could not cancel the background cache pre-warm; this call will queue behind it instead");
+            logger.LogWarning(exception, "Could not stand this server's background cache work down; this call will queue behind it instead");
         }
     }
 

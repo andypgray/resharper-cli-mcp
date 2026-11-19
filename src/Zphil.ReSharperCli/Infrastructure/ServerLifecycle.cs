@@ -45,7 +45,8 @@ internal sealed class ServerLifecycle(
 
         logger.LogInformation(
             "resharper-cli-mcp {Version} started: pid {ProcessId}, working directory {WorkingDirectory}, cache home {CacheHome}, "
-            + "run cap {RunCap}, pre-warm {PreWarm}, orphan guard {OrphanGuard}, log level {LogLevel}, session id {SessionIdSource}",
+            + "run cap {RunCap}, pre-warm {PreWarm}, cache reclaim {CacheReclaim}, orphan guard {OrphanGuard}, "
+            + "log level {LogLevel}, session id {SessionIdSource}",
             ServerVersion.Informational,
             Environment.ProcessId,
             environment.CurrentDirectory,
@@ -54,6 +55,7 @@ internal sealed class ServerLifecycle(
             // a quoted "00:20:00" under this output template, where "20 minutes" is what a reader wants.
             DurationFormatter.Format(runTimeout),
             EnvironmentSwitch.IsOn(environment.GetVariable(CacheWarmer.EnableVariable)) ? "on" : "off",
+            EnvironmentSwitch.IsOn(environment.GetVariable(CacheReclaimer.EnableVariable)) ? "on" : "off",
             childLifetime.Guarantee,
             logLevel,
             SerilogConfiguration.SessionIdIsClientSupplied ? "from CLAUDE_CODE_SESSION_ID" : "generated");

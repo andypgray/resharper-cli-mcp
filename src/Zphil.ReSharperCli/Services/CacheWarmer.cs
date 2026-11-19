@@ -8,13 +8,15 @@ using Zphil.ReSharperCli.Infrastructure;
 namespace Zphil.ReSharperCli.Services;
 
 /// <summary>
-///     Runs the server's one kind of background work: populating the ReSharper cache generation a tool call is
-///     going to want, in an idle window rather than in the user's.
+///     Runs the server's one kind of background work, the speculative pass: populating the ReSharper cache
+///     generation a tool call is going to want, in an idle window rather than in the user's, after first
+///     reclaiming the caches of checkouts that are gone.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         At most one pass is in flight, and a pass recurs only when a foreground run hits the cap: never on a
-///         timer, per message, or from a pass's own timeout.
+///         timer, per message, or from a pass's own timeout. The reclaim is the first step of the first pass
+///         and of no other (<see cref="CacheReclaimer" />).
 ///     </para>
 ///     <para>
 ///         It decides when a warm-up runs; <see cref="InspectService.WarmCacheAsync" /> decides how, so no
@@ -40,6 +42,7 @@ internal sealed class CacheWarmer(
     ConfigResolver configResolver,
     InspectService inspectService,
     JbRunner jbRunner,
+    CacheReclaimer reclaimer,
     IEnvironment environment,
     ILogger<CacheWarmer> logger) : IHostedService, IDisposable
 {
@@ -78,6 +81,14 @@ internal sealed class CacheWarmer(
 
     private TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _passInFlight;
+
+    /// <summary>Whether a pass of this server has reached its reclaim step; 1 once one has.</summary>
+    /// <remarks>
+    ///     Set by the first pass whether or not its sweep ran or finished, so a pass re-armed by a call that hit
+    ///     the cap spends the idle window on the warm-up alone. What a sweep left is the next session's.
+    /// </remarks>
+    private int _reclaimStepTaken;
+
     private bool _stopped;
 
     /// <summary>
@@ -230,6 +241,8 @@ internal sealed class CacheWarmer(
         ResolvedConfig? config = target;
         try
         {
+            await ReclaimOnceAsync();
+
             if (!EnvironmentSwitch.IsOn(environment.GetVariable(EnableVariable)))
             {
                 outcome = WarmUpOutcome.Disabled;
@@ -267,6 +280,41 @@ internal sealed class CacheWarmer(
             // The signal this pass was handed, never the field: a later pass must not be able to strand a
             // caller awaiting an earlier one.
             signal.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    ///     Runs the pass's first step, once per server process: reclaiming the caches of checkouts that are
+    ///     gone.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A step of the pass rather than work of its own, so the two never overlap: <see cref="JbRunYield" />
+    ///         publishes one speculative claim, and a sweep beside a warm-up would leave one of them impossible
+    ///         to stand down. It goes first because a warm-up runs for minutes and commonly ends by being stood
+    ///         down for the session's first call, after which nothing speculative may start.
+    ///     </para>
+    ///     <para>
+    ///         It has its own switch and needs nothing the warm-up does: the cache home resolves without a
+    ///         solution or a <c>jb</c>, so a server with the pre-warm off, or started outside any .NET
+    ///         repository, still sweeps. Nothing it meets reaches the pass's outcome, which reports the warm-up.
+    ///     </para>
+    /// </remarks>
+    private async Task ReclaimOnceAsync()
+    {
+        if (Interlocked.Exchange(ref _reclaimStepTaken, 1) == 1) return;
+
+        if (!EnvironmentSwitch.IsOn(environment.GetVariable(CacheReclaimer.EnableVariable))) return;
+
+        try
+        {
+            await reclaimer.SweepAsync(configResolver.ResolveCacheHome(), _stopping.Token);
+        }
+        catch (Exception exception)
+        {
+            // A warning for the same reason an unexpected warm-up failure is one: everything a sweep expects
+            // to meet is a line of its own at Debug or Information.
+            logger.LogWarning(exception, "The background cache reclaim failed unexpectedly");
         }
     }
 

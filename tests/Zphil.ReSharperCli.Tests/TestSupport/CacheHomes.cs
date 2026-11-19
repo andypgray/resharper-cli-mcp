@@ -182,15 +182,52 @@ internal static class CacheHomes
     }
 
     /// <summary>
+    ///     Plants what a deleted checkout leaves behind: a warm generation whose marker records a solution called
+    ///     <paramref name="solutionFileName" /> in a directory that is not there, stamped longer ago than
+    ///     <see cref="GoneCheckoutProof.Grace" />.
+    /// </summary>
+    /// <remarks>
+    ///     The missing directory's parent exists and holds one other directory, so its listing is neither empty
+    ///     nor short of evidence: the shape <see cref="GoneCheckoutProof" /> accepts. A test of a decline changes
+    ///     one fact of this arrangement and leaves the rest.
+    /// </remarks>
+    public static GoneCheckoutCache PlantCacheOfAGoneCheckout(
+        string cacheHome,
+        FakeEnvironment environment,
+        string solutionFileName = "App.sln")
+    {
+        string parent = environment.CreateTempDirectory();
+        Directory.CreateDirectory(Path.Combine(parent, "kept"));
+
+        string solutionPath = Path.Combine(parent, "gone", solutionFileName);
+        string generation = PlantWarmDonor(cacheHome, solutionPath);
+        BackDateWarmMarker(cacheHome, solutionPath, GoneCheckoutProof.Grace + TimeSpan.FromHours(1));
+
+        return new GoneCheckoutCache(solutionPath, generation);
+    }
+
+    /// <summary>
+    ///     Represents the cache <see cref="PlantCacheOfAGoneCheckout" /> planted: the solution path its marker
+    ///     records and the generation directory that path owns.
+    /// </summary>
+    internal sealed record GoneCheckoutCache(string SolutionPath, string Generation);
+
+    /// <summary>
     ///     Strips the write permission a directory's entries can only be unlinked through, and puts back
     ///     exactly the mode that was there rather than a guess at what it should have been.
     /// </summary>
+    /// <remarks>
+    ///     Only the first <see cref="Dispose" /> puts the mode back, as only the first closes the handle Windows
+    ///     blocks with. A test that lets go part way and disposes again in its cleanup has, by then, let the
+    ///     delete remove the directory.
+    /// </remarks>
     [UnsupportedOSPlatform("windows")]
     private sealed class UnwritableDirectory : IDisposable
     {
         private const UnixFileMode Writable = UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
         private readonly DirectoryInfo _directory;
         private readonly UnixFileMode _original;
+        private bool _disposed;
 
         public UnwritableDirectory(string directory)
         {
@@ -201,6 +238,9 @@ internal static class CacheHomes
 
         public void Dispose()
         {
+            if (_disposed) return;
+
+            _disposed = true;
             _directory.UnixFileMode = _original;
         }
     }

@@ -151,6 +151,17 @@ internal sealed class CacheTransplanter(
             return false;
         }
 
+        // The donor was chosen from a marker read with no lease held, and whoever held the lease in between
+        // may have been deleting that generation: a reset, which clears the marker, or a reclaim of a checkout
+        // that is gone, which withdraws the name before its first delete. So the marker is read again inside
+        // the lease, and a generation it no longer names is not copied.
+        WarmMarkerContent underLease = JbWarmMarker.TryReadMarker(donor.MarkerPath, config.CacheHome, logger);
+        if (!string.Equals(underLease.GenerationName, donor.GenerationName, JbCacheGenerations.NameComparison))
+        {
+            Declined(config.SolutionPath, $"the donor {donor.GenerationName} was withdrawn before it could be copied", true);
+            return false;
+        }
+
         string generationName = JbSolutionCacheHash.FirstGenerationDirectoryName(config.SolutionPath);
         return Copy(
             JbCacheGenerations.PathUnder(config.CacheHome, donor.GenerationName),
@@ -192,7 +203,7 @@ internal sealed class CacheTransplanter(
             // this could have used.
             if (JbWarmMarker.WrittenByAnotherBuild(donor.JbVersion, config.JbVersion)) continue;
 
-            candidates.Add(new Donor(key, generationName, File.GetLastWriteTimeUtc(markerPath)));
+            candidates.Add(new Donor(key, markerPath, generationName, File.GetLastWriteTimeUtc(markerPath)));
         }
 
         return candidates.MaxBy(candidate => candidate.WarmedAt);
@@ -418,5 +429,5 @@ internal sealed class CacheTransplanter(
     }
 
     /// <summary>Represents a cache generation worth copying, and what it takes to lock it.</summary>
-    private sealed record Donor(string Key, string GenerationName, DateTime WarmedAt);
+    private sealed record Donor(string Key, string MarkerPath, string GenerationName, DateTime WarmedAt);
 }

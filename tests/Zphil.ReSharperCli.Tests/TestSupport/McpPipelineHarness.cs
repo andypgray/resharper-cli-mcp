@@ -134,7 +134,13 @@ internal sealed class McpPipelineHarness : IAsyncDisposable
             processRunner ??= Substitute.For<IProcessRunner>();
             CapturingLoggerProvider logs = new();
 
-            if (!preWarm) environment.SetVariable(CacheWarmer.EnableVariable, "off");
+            // Both steps of the speculative pass go off together: the reclaim sweep rides the same trigger, and
+            // left on it would sweep the cache home behind every test in the suite.
+            if (!preWarm)
+            {
+                environment.SetVariable(CacheWarmer.EnableVariable, "off");
+                environment.SetVariable(CacheReclaimer.EnableVariable, "off");
+            }
 
             // Created before WithStreamServerTransport, which constructs the server transport eagerly at
             // registration.
@@ -186,6 +192,7 @@ internal sealed class McpPipelineHarness : IAsyncDisposable
             builder.Services.AddSingleton(provider => new InspectReportWriter(
                 reportRoot,
                 provider.GetRequiredService<ILogger<InspectReportWriter>>()));
+            builder.Services.AddSingleton<CacheReclaimer>();
             builder.Services.AddSingleton<CacheWarmer>();
             builder.Services.AddHostedService(provider => provider.GetRequiredService<CacheWarmer>());
 

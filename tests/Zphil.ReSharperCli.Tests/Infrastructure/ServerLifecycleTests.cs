@@ -56,6 +56,7 @@ public sealed class ServerLifecycleTests : IDisposable
         started.Property("CacheHome").ShouldBe(cacheHome);
         started.Property("RunCap").ShouldBe("15 minutes 37 seconds");
         started.Property("PreWarm").ShouldBe("on");
+        started.Property("CacheReclaim").ShouldBe("on");
         started.Property("LogLevel").ShouldBe(LogEventLevel.Information);
     }
 
@@ -75,18 +76,24 @@ public sealed class ServerLifecycleTests : IDisposable
         _logs.ShouldHaveSingleLineWith("OrphanGuard").Property("OrphanGuard").ShouldBe(_childLifetime!.Guarantee);
     }
 
-    [Fact]
-    public async Task StartAsync_PreWarmTurnedOff_SaysSoRatherThanLeavingItToBeInferred()
+    [Theory]
+    // The reason a following call is cold, which is also why a disabled pass's own outcome stays at Debug.
+    [InlineData(CacheWarmer.EnableVariable, "PreWarm", "CacheReclaim")]
+    // The reason a deleted checkout's cache is still on disk.
+    [InlineData(CacheReclaimer.EnableVariable, "CacheReclaim", "PreWarm")]
+    public async Task StartAsync_ASwitchTurnedOff_SaysSoRatherThanLeavingItToBeInferred(
+        string variable, string reportedAs, string otherSwitch)
     {
-        // Arrange — the switch's position is the reason a following call is cold, and this line is the only
-        // place it appears, which is also why a disabled pass's own outcome stays at Debug.
-        _environment.SetVariable(CacheWarmer.EnableVariable, "off");
+        // The startup line is the only place either switch's position appears.
+        _environment.SetVariable(variable, "off");
 
         // Act
         await Lifecycle().StartAsync(Ct);
 
-        // Assert
-        _logs.ShouldHaveSingleLineWith("PreWarm").Property("PreWarm").ShouldBe("off");
+        // Each field reads its own variable, so the other stays on.
+        LogEntry started = _logs.ShouldHaveSingleLineWith(reportedAs);
+        started.Property(reportedAs).ShouldBe("off");
+        started.Property(otherSwitch).ShouldBe("on");
     }
 
     [Fact]

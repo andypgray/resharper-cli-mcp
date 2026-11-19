@@ -114,27 +114,12 @@ internal sealed class CacheResetService(
     ILogger<CacheResetService> logger,
     TimeSpan? heartbeatInterval = null)
 {
-    /// <summary>
-    ///     How many times to try one generation before reporting it; <see cref="DeleteRetryDelay" /> is the
-    ///     gap between attempts.
-    /// </summary>
-    /// <remarks>
-    ///     <see cref="ProcessRunner" /> waits only a bounded time for a killed <c>jb</c> tree to be reaped and
-    ///     then rethrows anyway, so cancelling a pre-warm can hand this call the lease while that tree is still
-    ///     alive holding memory-mapped cache files. Those handles go within a moment or they do not go at all,
-    ///     so a few hundred milliseconds turns the common case into a clean drop while an undeletable directory
-    ///     still reaches the report in well under a second.
-    /// </remarks>
-    private const int DeleteAttempts = 3;
-
     /// <summary>What a progress message calls this work.</summary>
     /// <remarks>
     ///     Not a <c>jb</c> subcommand, because there is no process here to name: a caller told it was watching
     ///     <c>inspectcode</c> would be looking for a run that does not exist.
     /// </remarks>
     private const string ProgressLabel = "cache reset";
-
-    private static readonly TimeSpan DeleteRetryDelay = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
     ///     Deletes the solution's own cache generations under the run lock, and reports what it dropped, left
@@ -182,7 +167,7 @@ internal sealed class CacheResetService(
         List<CacheResetFailure> failures = [];
         foreach (JbCacheGeneration generation in generations.Owned)
         {
-            CacheResetFailure? failure = await TryDeleteAsync(generation, cancellationToken);
+            CacheResetFailure? failure = await CacheGenerationDeleter.TryDeleteAsync(generation, cancellationToken);
 
             if (failure is null)
                 dropped.Add(generation.Name);
@@ -274,34 +259,6 @@ internal sealed class CacheResetService(
             ProgressLabel, config.SolutionPath, runLock.MaxWait, onProgress, logger, JbRunPhase.Queued, heartbeatInterval);
 
         return await runLock.AcquireAsync(config.SolutionPath, config.CacheHome, cancellationToken);
-    }
-
-    /// <summary>
-    ///     Deletes one generation, giving a process that is on its way out a moment to let go, and returns
-    ///     what stopped it rather than throwing.
-    /// </summary>
-    /// <remarks>
-    ///     A recursive delete is idempotent after a partial failure (whatever came off stays off), so a retry
-    ///     resumes rather than starting over.
-    /// </remarks>
-    private static async Task<CacheResetFailure?> TryDeleteAsync(
-        JbCacheGeneration generation,
-        CancellationToken cancellationToken)
-    {
-        for (var attempt = 1;; attempt++)
-        {
-            try
-            {
-                Directory.Delete(generation.FullPath, true);
-                return null;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                if (attempt == DeleteAttempts) return new CacheResetFailure(generation.Name, exception.Message);
-            }
-
-            await Task.Delay(DeleteRetryDelay, cancellationToken);
-        }
     }
 
     /// <summary>

@@ -115,6 +115,14 @@ public sealed class ResharperResourcesTests
         text.ShouldContain("`jb` does not restore them"); // and the cheaper origin, which a reset makes worse
         text.ShouldContain(ResharperTools.ResetCacheToolName); // and the tool that clears it
         text.ShouldContain("keys a cache generation by the solution's **absolute path**"); // the always-cold case, and the only place the seeding is described
+
+        // The reclaim of a deleted checkout's cache: that a missing file is not what proves it gone, the grace
+        // derived from its owner so that moving it cannot leave the guide behind, and the startup field that
+        // names the switch's position.
+        text.ShouldContain("A missing solution file is not the proof");
+        text.ShouldContain($"at least {(int)GoneCheckoutProof.Grace.TotalHours} hours ago");
+        text.ShouldContain("`cache reclaim`");
+
         text.ShouldContain("Running `jb` yourself"); // how far the queue reaches: a jb the server never spawned is outside it
 
         // The other way a fork appears, a client killing the server outright, and the values the startup line
@@ -143,6 +151,7 @@ public sealed class ResharperResourcesTests
     [InlineData("JB_EXTENSION_SOURCE")]
     [InlineData("RESHARPER_MCP_TIMEOUT_SECS")]
     [InlineData("RESHARPER_MCP_PREWARM")]
+    [InlineData("RESHARPER_MCP_CACHE_RECLAIM")]
     [InlineData("RESHARPER_MCP_CLEANUP_FILTER")]
     [InlineData("RESHARPER_MCP_LOG_LEVEL")]
     [InlineData("MAX_MCP_OUTPUT_TOKENS")]

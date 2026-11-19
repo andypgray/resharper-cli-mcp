@@ -309,6 +309,36 @@ public sealed class CacheTransplanterTests : IDisposable
     }
 
     [Fact]
+    public async Task TryTransplantAsync_DonorWithdrawnWhileItsLeaseWasAwaited_DeclinesInsteadOfCopyingIt()
+    {
+        // The donor is chosen from its marker with no lease held, and its lease is busy: held here
+        // the way a reclaim of a gone checkout, or a reset, holds it while deleting the generation. The call
+        // comes back as a task parked on that lease, with the donor already chosen.
+        CacheHomes.PlantWarmDonor(_cacheHome, _mainSolution);
+        FileStream held = CacheHomes.HoldLockFile(_cacheHome, _mainSolution);
+        CacheTransplanter patient = new(
+            JbRunners.Lock(TimeSpan.FromSeconds(1)), NullLogger<CacheTransplanter>.Instance, TimeSpan.FromSeconds(30));
+
+        Task<bool> seeding;
+        try
+        {
+            seeding = patient.TryTransplantAsync(WorktreeConfig(), Ct);
+            seeding.IsCompleted.ShouldBeFalse("the transplant should be waiting for the donor's lease");
+
+            // The holder withdraws the donor's name, as it does before its first delete, and lets go.
+            JbWarmMarker.WithdrawGenerationName(_mainSolution, _cacheHome, NullLogger.Instance).ShouldBeTrue();
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+
+        // Only the name was withdrawn, so the directory is whole and a copy would have succeeded:
+        // what declined is the marker, read again inside the lease.
+        (await seeding).ShouldBeFalse();
+    }
+
+    [Fact]
     public void DefaultDonorLockPatience_OutlastsTheReapOfARunTheCallerItselfKilled()
     {
         // A donor's lease can be held by a run on its way out: a pass another server process has just

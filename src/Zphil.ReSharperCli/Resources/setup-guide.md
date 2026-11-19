@@ -296,11 +296,52 @@ it, so a copy it rejects costs the copy and nothing more.
 
 **The cache outlives the worktree.** Delete a `git worktree`, a clone or a copied directory and its
 generation stays in the cache home, addressed by the hash of a path with nothing on it — nothing rebuilds it
-and nothing reuses it. Call `resharper_reset_cache` with `solutionPath` set to the path that checkout had,
-and it drops those generations exactly as it would for a live solution: the ownership proof is the same hash
-of the same string, and the generations belonging to other checkouts are named in the report and left where
-they are. A reclaim writes no reset record, so a worktree created at that path later is seeded from a warm
-sibling like any other new checkout.
+and nothing reuses it. The server reclaims it on its own. When a client connects, before the pre-warm, it
+reads the markers its successful runs left in the cache home and deletes the generations of every checkout it
+can prove is gone, forks included, along with its own records of that path's runs. It does this once per
+server process, runs no `jb` to do it, and reports through no tool result: at `Information` the log carries
+one line per checkout reclaimed, naming the path, the generations dropped and any that would not delete. Set
+`RESHARPER_MCP_CACHE_RECLAIM=off` to keep every such cache; the startup line names the switch's position as
+`cache reclaim`.
+
+**A missing solution file is not the proof.** An unmounted drive, a disconnected share and a directory the
+server may not read all make a file that is there look absent, so absence is read from a directory listing
+and never from a failed lookup. A checkout counts as gone only when all of this holds:
+
+- its marker records a solution path, and the path is absolute on this operating system;
+- the solution file and the directory that held it are both absent;
+- the nearest directory above them that still exists can be listed and lists at least one entry;
+- no spelling of the path, with every name compared without regard to case, reaches the first missing
+  directory: `jb` hashes the lower-cased path, so on a case-sensitive filesystem a live checkout under
+  `/src/Repo` shares a cache with a deleted one under `/src/repo`. Every directory on the way, under every
+  spelling, has to be listable;
+- the last successful run against that path was at least 24 hours ago.
+
+A drive that is not mounted leaves no surviving directory, or an empty mount point, so its caches are left
+alone. A solution file missing from a directory that is still there is a moved or renamed solution, and is
+left alone too. The whole check is made again while holding that path's queue lock, immediately before
+anything is deleted, and a path whose lock a run holds is skipped rather than waited for.
+
+Like the pre-warm, the reclaim is speculative: it does not start while a tool call is in flight, and a call
+arriving part way stops it before the next generation. Whatever it did not finish — a generation that would
+not delete, a sweep a call stood down — keeps its marker, and the next session's sweep finishes it. A
+reclaimed cache is no longer there to seed a new worktree from, so the 24 hours is also how long a deleted
+checkout's cache stays available as a donor.
+
+**One limit: a cache home shared between machines or containers.** A marker written on another machine
+records a path that may exist there and not here. A path another operating system wrote is not absolute here
+and is left alone, but between two machines of one operating system, a path whose parent directory exists
+here and which does not is read as gone: its cache is deleted, and that machine's next run against it starts
+cold or seeded. Give each machine its own `JB_CACHE_HOME`, or set `RESHARPER_MCP_CACHE_RECLAIM=off` on the
+ones that share.
+
+**What the sweep leaves, `resharper_reset_cache` still reclaims.** The sweep knows a path only through a
+marker, so a generation no successful run ever marked, and one whose marker records no path, are never its to
+delete; nor is anything it cannot prove gone. Call `resharper_reset_cache` with `solutionPath` set to the path
+that checkout had, and it drops those generations exactly as it would for a live solution: the ownership proof
+is the same hash of the same string, and the generations belonging to other checkouts are named in the report
+and left where they are. A reclaim, by the tool or by the sweep, leaves no reset record, so a worktree created
+at that path later is seeded from a warm sibling like any other new checkout.
 
 That left-alone list is where you find the paths worth reclaiming next, because each entry names the solution
 its own last successful run was recorded against — `last warmed for "/repo/App.sln"`, or `, which no longer
@@ -491,6 +532,7 @@ something `jb` itself is told; the `RESHARPER_MCP_` ones govern this server's ow
 | `JB_EXTENSION_SOURCE` | Custom NuGet source for those plugins. |
 | `RESHARPER_MCP_TIMEOUT_SECS` | Cap in seconds on one `jb` run, and on the wait for one already in flight (default `600`). Clamped to 60…86,400; anything unreadable falls back to `600`. |
 | `RESHARPER_MCP_PREWARM` | Set to `off` to stop the background pre-warm above. Anything else, including unset, leaves it on. |
+| `RESHARPER_MCP_CACHE_RECLAIM` | Set to `off` to keep the cache of every checkout that no longer exists, which the server otherwise deletes when a client connects — see "The cache outlives the worktree" above. Anything else, including unset, leaves the reclaim on. |
 | `RESHARPER_MCP_CLEANUP_FILTER` | Set to `off` to have every cleanup load the whole solution rather than a solution filter of its files' projects — see "What a cleanup loads" above. Anything else, including unset, leaves the filter on. |
 | `RESHARPER_MCP_LOG_LEVEL` | Minimum level for the file log (default `Warning`). Accepts Serilog or Microsoft level names; anything unrecognised falls back to `Warning`. Set it to `Information` to record what each call did to the cache — see "Logs" below. |
 | `MAX_MCP_OUTPUT_TOKENS` | Set by the MCP client, not by you — the output budget above. |
@@ -518,7 +560,7 @@ emits its own startup, shutdown, and per-run lines in their place.
 | Level | Carries |
 |---|---|
 | `Warning` (default) | Unexpected failures, plus the degradations that leave a promise unkept — a settings file named but missing, a run lock that could not be taken, a cache reset that could not be recorded. |
-| `Information` | The startup fingerprint (version, pid, cache home, run cap, pre-warm on/off, orphan guard) · the config each call resolved and how it found its solution · one line as each `jb` run starts, naming its cache state and how long it queued · one as it ends, with its exit code and duration · every transplant decision, seeded or declined, with its reason · a notable wait for this server's own jb slot or for the cache lock · a pre-warm's start and outcome · a speculative pass stood down for a call · what a cache reset dropped. |
+| `Information` | The startup fingerprint (version, pid, cache home, run cap, pre-warm on/off, cache reclaim on/off, orphan guard) · the config each call resolved and how it found its solution · one line as each `jb` run starts, naming its cache state and how long it queued · one as it ends, with its exit code and duration · every transplant decision, seeded or declined, with its reason · a notable wait for this server's own jb slot or for the cache lock · a pre-warm's start and outcome · a speculative pass stood down for a call · what a cache reset dropped · what a reclaim of a gone checkout's cache dropped. |
 | `Debug` | The full `jb` command line · one line per `jb` candidate probed, with what it answered and how long it took, including a candidate that failed before a later one succeeded · the tool-call envelope and argument shape · the detail level a response settled at, and whether it was truncated · cache generation sizes · warm-marker stamps · the declines and skips that cost nothing. |
 
 A typical inspect costs about four `Information` lines, so a day at that level stays readable. Two of them

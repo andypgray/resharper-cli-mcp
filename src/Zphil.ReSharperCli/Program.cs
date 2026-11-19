@@ -94,6 +94,8 @@ builder.Services.AddHostedService(provider => new ServerLifecycle(
     logLevel,
     provider.GetRequiredService<ILogger<ServerLifecycle>>()));
 
+builder.Services.AddSingleton<CacheReclaimer>();
+
 // The factory overload is required: the generic AddHostedService<T> would build a second CacheWarmer, and
 // the one whose run has to be drained at shutdown is the one the pre-warm trigger below starts.
 builder.Services.AddSingleton<CacheWarmer>();

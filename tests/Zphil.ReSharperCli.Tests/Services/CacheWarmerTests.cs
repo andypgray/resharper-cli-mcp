@@ -556,6 +556,103 @@ public sealed class CacheWarmerTests : IDisposable
         warmer.Outcome.ShouldBe(WarmUpOutcome.NotRun);
     }
 
+    [Fact]
+    public async Task Start_FirstPass_ReclaimsTheCachesOfGoneCheckoutsBeforeItWarms()
+    {
+        // The reclaim is a step of the pass and comes first: a warm-up runs for minutes and commonly
+        // ends stood down for the session's first call, after which nothing speculative may start.
+        CacheHomes.GoneCheckoutCache gone = CacheHomes.PlantCacheOfAGoneCheckout(_cacheHome, _environment, "Other.sln");
+        bool? thereWhenJbRan = null;
+        _probe.OnRun = () => thereWhenJbRan = Directory.Exists(gone.Generation);
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        // Gone by the end, and already gone when jb started.
+        Directory.Exists(gone.Generation).ShouldBeFalse();
+        thereWhenJbRan.ShouldBe(false);
+    }
+
+    [Fact]
+    public async Task Start_ReArmedPass_DoesNotSweepAgain()
+    {
+        // One pass settled, and then a cache a sweep would reclaim. A re-arm follows a call that hit
+        // the cap, and that idle window belongs to the warm-up.
+        using CacheWarmer warmer = BuildWarmer();
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+        CacheHomes.GoneCheckoutCache gone = CacheHomes.PlantCacheOfAGoneCheckout(_cacheHome, _environment, "Other.sln");
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        Directory.Exists(gone.Generation).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Start_PreWarmTurnedOff_StillReclaims()
+    {
+        // Two switches for two steps: turning the analysis off says nothing about disk left behind
+        // by deleted checkouts.
+        _environment.SetVariable(CacheWarmer.EnableVariable, "off");
+        CacheHomes.GoneCheckoutCache gone = CacheHomes.PlantCacheOfAGoneCheckout(_cacheHome, _environment, "Other.sln");
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        warmer.Outcome.ShouldBe(WarmUpOutcome.Disabled);
+        Directory.Exists(gone.Generation).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Start_ReclaimTurnedOff_LeavesGoneCheckoutsAloneAndStillWarms()
+    {
+        _environment.SetVariable(CacheReclaimer.EnableVariable, "off");
+        CacheHomes.GoneCheckoutCache gone = CacheHomes.PlantCacheOfAGoneCheckout(_cacheHome, _environment, "Other.sln");
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        warmer.Outcome.ShouldBe(WarmUpOutcome.Warmed);
+        Directory.Exists(gone.Generation).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Start_NoSolutionToDiscover_StillReclaims()
+    {
+        // A server started outside any .NET repository has nothing to warm and the same cache home
+        // as every other session, so the sweep does not wait for a session that happens to have a solution.
+        _environment.CurrentDirectory = _environment.CreateTempDirectory();
+        CacheHomes.GoneCheckoutCache gone = CacheHomes.PlantCacheOfAGoneCheckout(_cacheHome, _environment, "Other.sln");
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        warmer.Outcome.ShouldBe(WarmUpOutcome.NoTarget);
+        Directory.Exists(gone.Generation).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Start_ReclaimStepFaults_LeavesTheWarmUpOutcomeAlone()
+    {
+        // A cache home no path API accepts, which the reclaim step meets before anything else does.
+        // With the pre-warm off, the outcome owed is Disabled; a fault escaping the step would report Failed.
+        _environment.SetVariable(CacheWarmer.EnableVariable, "off");
+        _environment.SetVariable("JB_CACHE_HOME", CacheHomes.UnaddressableCacheHome(_cacheHome));
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        // The surprise is logged once, by the step that met it.
+        warmer.Outcome.ShouldBe(WarmUpOutcome.Disabled);
+        _logs.Warnings.ShouldHaveSingleItem().Exception.ShouldBeOfType<ArgumentException>();
+    }
+
     /// <summary>
     ///     The pre-warm records how it ended, at <see cref="LogLevel.Information" />, pairing with the
     ///     <c>Information</c> start it already wrote.
@@ -660,10 +757,13 @@ public sealed class CacheWarmerTests : IDisposable
     {
         JbLocator jbLocator = new(_probe, _environment, _loggerFactory.CreateLogger<JbLocator>());
         ConfigResolver configResolver = new(jbLocator, _environment, _loggerFactory.CreateLogger<ConfigResolver>());
-        JbRunner jbRunner = JbRunners.Create(_probe, logs: _loggerFactory);
+        JbRunLock runLock = JbRunners.Lock(logs: _loggerFactory);
+        JbRunYield runYield = JbRunners.Yield(_loggerFactory);
+        JbRunner jbRunner = JbRunners.Create(_probe, runLock, runYield, logs: _loggerFactory);
         InspectService inspectService = new(jbRunner);
+        CacheReclaimer reclaimer = JbRunners.Reclaimer(runLock, runYield, _loggerFactory);
         ILogger<CacheWarmer> logger = _loggerFactory.CreateLogger<CacheWarmer>();
-        CacheWarmer warmer = new(configResolver, inspectService, jbRunner, _environment, logger);
+        CacheWarmer warmer = new(configResolver, inspectService, jbRunner, reclaimer, _environment, logger);
         return new WarmerGraph(warmer, jbRunner);
     }
 
@@ -708,6 +808,11 @@ public sealed class CacheWarmerTests : IDisposable
         /// </summary>
         public bool BlockUntilCancelled { get; set; }
 
+        /// <summary>
+        ///     Gets or sets what every non-probe run does as it starts, for a test reading the disk at that moment.
+        /// </summary>
+        public Action? OnRun { get; set; }
+
         /// <summary>Gets a task that completes as soon as a non-probe run has started.</summary>
         public Task Started => _started.Task;
 
@@ -747,6 +852,7 @@ public sealed class CacheWarmerTests : IDisposable
                 runNumber = _runs.Count;
             }
 
+            OnRun?.Invoke();
             _started.TrySetResult();
 
             if (Fault is not null && runNumber <= FaultUntilRun) throw Fault;

@@ -4,34 +4,26 @@
 
 [![CI](https://github.com/andypgray/resharper-cli-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/andypgray/resharper-cli-mcp/actions/workflows/ci.yml) [![works with jb](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fandypgray%2Fresharper-cli-mcp%2Fbadges%2Fjb-contract.json "Checked daily against the latest stable ReSharper command-line tools")](https://github.com/andypgray/resharper-cli-mcp/actions/workflows/jb-contract.yml) [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/andypgray/resharper-cli-mcp?label=openssf+scorecard)](https://scorecard.dev/viewer/?uri=github.com/andypgray/resharper-cli-mcp) [![NuGet](https://img.shields.io/nuget/v/Zphil.ReSharperCli?logo=nuget&label=nuget)](https://www.nuget.org/packages/Zphil.ReSharperCli) [![NuGet downloads](https://img.shields.io/nuget/dt/Zphil.ReSharperCli?label=downloads)](https://www.nuget.org/packages/Zphil.ReSharperCli)
 
-resharper-cli-mcp is an MCP server that runs JetBrains' ReSharper command-line tools for a coding agent. Its `resharper_inspect` tool runs `jb inspectcode` and returns the issues, and `resharper_cleanup` runs `jb cleanupcode` over the files the agent names. `jb` reads the solution's `.DotSettings` and `.editorconfig` as ReSharper does in the IDE, so the agent is held to the same severities and code style. The server is unofficial, not affiliated with or endorsed by JetBrains, and it runs a `jb` you install yourself.
+resharper-cli-mcp is a local MCP server that exposes ReSharper as a C# linter for Claude Code, Codex and other coding agents. It runs JetBrains' [ReSharper Command Line Tools](https://www.jetbrains.com/help/resharper/ReSharper_Command_Line_Tools.html) (`jb`) to inspect solutions and apply cleanup profiles using your `.DotSettings` and `.editorconfig` files. This project is unofficial and is not affiliated with or endorsed by JetBrains.
 
-## Why not call `jb` directly?
+## What the server adds over just calling `jb` directly
 
-An agent can run `jb` from a shell. It then gets a report file that can list thousands of issues, a cleanup profile it must name on every call, and a cold cache in each new checkout. The server handles each of these:
+The server runs `jb` for each call, manages its cache, and parses its SARIF report into markdown sized to the client's output budget.
 
 - Issues come back as markdown grouped by file, re-rendered at lower detail until they fit the client's output budget.
-- `jb cleanupcode` runs `Built-in: Full Cleanup` unless it is given `--profile`, whatever the solution's settings say. The server passes the profile the solution names under `SilentCleanupProfile`, and reports which files cleanup changed.
-- The cache is warmed when a client connects, unless `RESHARPER_MCP_PREWARM=off`. A new worktree or clone is seeded from another checkout's warm cache, and the cache of one that has been deleted is removed when a client next connects, unless `RESHARPER_MCP_CACHE_RECLAIM=off`.
-- Runs are queued, because otherwise a second concurrent `jb` on one solution builds a cold cache of its own. 
-- A run reports progress every ten seconds, with the elapsed time and the cap.
-
-## Run times
-
-An inspect analyses the whole solution, because resolving symbols needs the full solution model, so `files` narrows what is reported, not what is analysed. A cleanup loads only the projects its files belong to and every project those reference, through a solution filter the server writes, and on a warm cache it takes longer the more files it is given. `RESHARPER_MCP_CLEANUP_FILTER=off` makes it load the whole solution. The first run against a solution builds ReSharper's caches and typically takes minutes, then later runs against the same cache are several times faster.
-
-Each run is capped at `RESHARPER_MCP_TIMEOUT_SECS`, defaulting to 10 minutes. If your client's own tool-call timeout is shorter than a cold run, raise that too.
+- The cache is warmed when a client connects and a new worktree or clone is seeded from another checkout's warm cache.
+- Runs are queued, as otherwise a second `jb` process can start building a new index while the first is still running.
 
 ## Quickstart
 
-The server needs the .NET 10 SDK or later and JetBrains' [ReSharper Command Line Tools](https://www.jetbrains.com/help/resharper/ReSharper_Command_Line_Tools.html), which are free and need no ReSharper license. Both install as .NET global tools:
+Use the .NET 10 SDK or later. The ReSharper CLI is free and runs without an IDE or a ReSharper license. Skip the first command if you already have `jb`.
 
-```bash
+```sh
 dotnet tool install -g JetBrains.ReSharper.GlobalTools
 dotnet tool install -g Zphil.ReSharperCli
 ```
 
-Register the command `resharper-cli-mcp`, which takes no arguments, with your MCP client. For Claude Code, add it to `.mcp.json`:
+Register `resharper-cli-mcp` as a stdio server with no arguments. Most clients take this entry in their MCP config file.
 
 ```json
 {
@@ -43,43 +35,31 @@ Register the command `resharper-cli-mcp`, which takes no arguments, with your MC
 }
 ```
 
-The server uses the one `.sln` or `.slnx` in its working directory. When there are none or several, set `JB_SOLUTION_PATH` in the config's `env` block.
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=resharper&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22resharper-cli-mcp%22%7D)
+[![Install in Visual Studio](https://img.shields.io/badge/Visual_Studio-Install_Server-5C2D91?style=flat-square&logo=visualstudio&logoColor=white)](https://vs-open.link/mcp-install?%7B%22name%22%3A%22resharper%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22resharper-cli-mcp%22%7D)
+[![Add to Cursor](https://img.shields.io/badge/Cursor-Install_Server-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=resharper&config=eyJjb21tYW5kIjoicmVzaGFycGVyLWNsaS1tY3AifQ==)
+[![Add to LM Studio](https://img.shields.io/badge/LM_Studio-Install_Server-4338CA?style=flat-square&logo=lmstudio&logoColor=white)](https://lmstudio.ai/install-mcp?name=resharper&config=eyJjb21tYW5kIjoicmVzaGFycGVyLWNsaS1tY3AifQ%3D%3D)
 
-Other clients differ only in where the entry goes and the key around it:
+The [install guide](https://github.com/andypgray/resharper-cli-mcp/blob/main/llms-install.md) gives the file and entry for Claude Code, Codex CLI, Visual Studio, VS Code, Cursor, Rider, Junie and Cline.
 
-| Client | Where the entry goes | Top-level key |
-|---|---|---|
-| Visual Studio 2022 17.14+ and 2026 | `.mcp.json` beside the solution | `servers`, with `"type": "stdio"` |
-| VS Code | `.vscode/mcp.json` | `servers`, with `"type": "stdio"` |
-| Cursor | `.cursor/mcp.json`, or `~/.cursor/mcp.json` for every project | `mcpServers` |
-| Rider AI Assistant | Settings \| Tools \| AI Assistant \| MCP | `mcpServers` |
-| Junie | `.junie/mcp/mcp.json`, or `~/.junie/mcp/mcp.json` for every project | `mcpServers` |
-| Cline | `cline_mcp_settings.json`, under Configure MCP Servers | `mcpServers` |
-
-Inside Rider, the IDE's own analysis already gives its agents the inspection results, and `resharper_inspect` would run a second analysis of the solution alongside it. There the server's sole use is `resharper_cleanup`, because Rider's MCP tools can reformat a file but cannot run a cleanup profile.
-
-For Codex CLI, run `codex mcp add resharper -- resharper-cli-mcp`. [llms-install.md](https://github.com/andypgray/resharper-cli-mcp/blob/main/llms-install.md) has the full entry for each client as a checklist, so you can point an agent at it to do the install.
-
-VS Code, Visual Studio, Cursor and LM Studio can add the server in one click once both tools are installed:
-
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=resharper&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22resharper-cli-mcp%22%7D) [![Install in Visual Studio](https://img.shields.io/badge/Visual_Studio-Install_Server-5C2D91?style=flat-square&logo=visualstudio&logoColor=white)](https://vs-open.link/mcp-install?%7B%22name%22%3A%22resharper%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22resharper-cli-mcp%22%7D) [![Add to Cursor](https://img.shields.io/badge/Cursor-Install_Server-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=resharper&config=eyJjb21tYW5kIjoicmVzaGFycGVyLWNsaS1tY3AifQ==) [![Add to LM Studio](https://img.shields.io/badge/LM_Studio-Install_Server-4338CA?style=flat-square&logo=lmstudio&logoColor=white)](https://lmstudio.ai/install-mcp?name=resharper&config=eyJjb21tYW5kIjoicmVzaGFycGVyLWNsaS1tY3AifQ%3D%3D)
+Build a fresh checkout before inspecting it. Both ReSharper commands run with `--no-build`. If the server's working directory contains multiple solutions or none, set [`JB_SOLUTION_PATH`](#configuration). For a read-only first call, ask your agent to inspect the solution for warnings.
 
 ### Install as a Claude Code plugin
 
-This repository is also a Claude Code plugin marketplace with one plugin:
+The plugin runs a pinned release of the server through `dotnet dnx`. Install the .NET SDK and `jb`, then run these commands in Claude Code.
 
-```
+```text
 /plugin marketplace add andypgray/resharper-cli-mcp
 /plugin install resharper-cli-mcp@resharper-cli-mcp
 ```
 
-The plugin starts the server with `dotnet dnx`, pinned to one release, and `claude plugin update resharper-cli-mcp@resharper-cli-mcp` moves the pin to the latest. You still install the .NET 10 SDK or later and `jb`, and ReSharper's caches live in the plugin's data directory.
-
-The plugin does not start in a repository whose `global.json` pins an SDK older than .NET 10, because `dotnet dnx` runs under the pinned SDK and that SDK has no `dnx` command. For such a repository, run `dotnet tool install -g Zphil.ReSharperCli` from a directory outside it, since the install fails under the same pin, and register `resharper-cli-mcp` as shown above. The installed command ignores `global.json`.
+Run `claude plugin update resharper-cli-mcp@resharper-cli-mcp` to update the plugin.
+If `global.json` pins an SDK older than .NET 10, `dotnet dnx` cannot start the server there.
+Install the global tools outside the repository and use the [manual configuration](https://github.com/andypgray/resharper-cli-mcp/blob/main/llms-install.md#claude-code).
 
 ### Install as a Claude Desktop extension
 
-Download `resharper-cli-mcp-<version>.mcpb` from the [latest release](https://github.com/andypgray/resharper-cli-mcp/releases/latest), double-click it, and set **Solution file** to the `.sln` or `.slnx` to analyse. Claude Desktop starts the server outside your repository, so it has no working directory to find a solution in. The bundle carries only the server, so install the .NET 10 runtime or later and the ReSharper Command Line Tools first. **Run cap** moves the 10-minute limit on one run.
+Install the .NET 10 runtime or later and `jb`. Open the `.mcpb` bundle from the [latest release](https://github.com/andypgray/resharper-cli-mcp/releases/latest). Set **Solution file** to your `.sln` or `.slnx` because Claude Desktop starts the server outside the repository. Use **Run cap** to change the timeout.
 
 ## Tools
 

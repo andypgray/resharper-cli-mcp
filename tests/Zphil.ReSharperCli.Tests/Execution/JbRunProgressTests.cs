@@ -31,9 +31,8 @@ public sealed class JbRunProgressTests
     [Fact]
     public void HeartbeatInterval_IsTheTenSecondsTheDocsPromise()
     {
-        // The README and the setup guide both say "every ten seconds", so moving the number means changing
-        // them too. It carries no protocol meaning, but it is the one fact about this feature a reader can check
-        // against a stopwatch.
+        // The setup guide says "every ten seconds", so moving the number means changing it too. It carries no
+        // protocol meaning, but it is the one fact about this feature a reader can check against a stopwatch.
         JbRunProgress.HeartbeatInterval.ShouldBe(TimeSpan.FromSeconds(10));
     }
 

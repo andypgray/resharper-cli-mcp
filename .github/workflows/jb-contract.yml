@@ -89,7 +89,7 @@ jobs:
           dotnet tool install JetBrains.ReSharper.GlobalTools -g "${args[@]}"
 
           if [ "$RUNNER_OS" = "Windows" ]; then
-            echo "$USERPROFILE\\.dotnet\\tools" >> "$GITHUB_PATH"
+            printf '%s\n' "$USERPROFILE\\.dotnet\\tools" >> "$GITHUB_PATH"
           else
             echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
           fi

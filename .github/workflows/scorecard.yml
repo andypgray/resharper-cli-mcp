@@ -25,13 +25,19 @@ jobs:
           persist-credentials: false
 
       - name: Run analysis
-        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
+          # Without it a rejected publish is only a warning, and the badge and API serve the last
+          # accepted score with nothing to say it is stale. Network errors, 408, 429 and 5xx stay warnings.
+          fail_on_publish_error: true
 
       - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        # The results file is written before publishing, so a rejected publish that fails the step above
+        # still leaves a scan to upload. A scan that wrote no file has nothing to upload.
+        if: ${{ !cancelled() && hashFiles('results.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif

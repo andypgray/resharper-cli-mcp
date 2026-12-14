@@ -27,6 +27,15 @@ updates:
       - /tests/Zphil.ReSharperCli.Tests
     schedule:
       interval: weekly
+    # On net10.0 these packages take System.Text.Json and its siblings from the shared framework, which
+    # the user's runtime updates patch. Their next major brings those libraries as packages whose higher
+    # assembly versions outrank the framework's, so the tool would ship copies that only a release of its
+    # own can patch. Each major moves with the target framework, never as a routine bump.
+    ignore:
+      - dependency-name: Microsoft.Extensions.Hosting
+        update-types: ["version-update:semver-major"]
+      - dependency-name: Serilog.Extensions.Hosting
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     # The Dockerfile's two base images are pinned by digest, and a digest goes stale silently:

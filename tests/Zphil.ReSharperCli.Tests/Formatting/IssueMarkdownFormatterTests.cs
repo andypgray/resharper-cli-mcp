@@ -80,7 +80,7 @@ public sealed class IssueMarkdownFormatterTests
         IReadOnlyDictionary<DetailLevel, string> renderings =
             DetailLevels.RenderEach(level => IssueMarkdownFormatter.Format(Mixed(), level));
         renderings.Where(rendering => rendering.Value.Contains("\r\n")).ShouldBeEmpty();
-        renderings.Where(rendering => !Ascii.IsValid(rendering.Value)).ShouldBeEmpty(); // no em dash or other non-ASCII sneaking in
+        renderings.Where(rendering => !Ascii.IsValid(rendering.Value)).ShouldBeEmpty(); // no em dash, for example
     }
 
     [Fact]
@@ -217,6 +217,47 @@ public sealed class IssueMarkdownFormatterTests
     }
 
     [Fact]
+    public void Format_Low_MoreRulesAndFilesThanItLists_CountsTheRestOfEach()
+    {
+        string result = IssueMarkdownFormatter.Format(SeventeenRuleRowsAcrossTwelveFiles(), DetailLevel.Low);
+
+        // R01 is reported at two severities and keeps a row for each, since the row prints the severity.
+        result.ShouldBe(
+            "Found 18 issue(s) across 12 file(s):\n"
+            + "\n"
+            + "By rule (15 of 17):\n"
+            + "  `R01` [SUGGESTION]: 2 issue(s) in 2 file(s)\n"
+            + "  `R01` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R02` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R03` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R04` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R05` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R06` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R07` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R08` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R09` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R10` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R11` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R12` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R13` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  `R14` [WARNING]: 1 issue(s) in 1 file(s)\n"
+            + "  (+2 rule(s) not listed)\n"
+            + "\n"
+            + "By file (10 of 12):\n"
+            + "  src/F01.cs: 2 WARNING, 1 SUGGESTION\n"
+            + "  src/F02.cs: 2 WARNING, 1 SUGGESTION\n"
+            + "  src/F03.cs: 2 WARNING\n"
+            + "  src/F04.cs: 2 WARNING\n"
+            + "  src/F05.cs: 1 WARNING\n"
+            + "  src/F06.cs: 1 WARNING\n"
+            + "  src/F07.cs: 1 WARNING\n"
+            + "  src/F08.cs: 1 WARNING\n"
+            + "  src/F09.cs: 1 WARNING\n"
+            + "  src/F10.cs: 1 WARNING\n"
+            + "  (+2 file(s) not listed)");
+    }
+
+    [Fact]
     public void Format_Minimal_IsSingleLineOfTotalsSeveritiesAndTopRules()
     {
         string result = IssueMarkdownFormatter.Format(Mixed(), DetailLevel.Minimal);
@@ -225,6 +266,18 @@ public sealed class IssueMarkdownFormatterTests
             "Found 11 issue(s) across 3 file(s). 1 ERROR, 9 WARNING, 1 SUGGESTION. "
             + "Top rules: `NotAccessedPositionalProperty.Global` x4, `RedundantUsingDirective` x3, "
             + "`PossibleNullReferenceException` x2 (+2 rule(s) not listed).");
+    }
+
+    [Fact]
+    public void Format_Minimal_ARuleReportedAtTwoSeverities_IsListedOnceWithItsWholeCount()
+    {
+        string result = IssueMarkdownFormatter.Format(OneRuleAtTwoSeverities(), DetailLevel.Minimal);
+
+        // R1's four issues outrank R2's three only when counted together, and it is one of four rules, so one
+        // is left unlisted. R4 is seen before R3 and has the same count, so only the tie-break on rule id lists R3.
+        result.ShouldBe(
+            "Found 9 issue(s) across 2 file(s). 7 WARNING, 2 SUGGESTION. "
+            + "Top rules: `R1` x4, `R2` x3, `R3` x1 (+1 rule(s) not listed).");
     }
 
     [Fact]
@@ -439,6 +492,37 @@ public sealed class IssueMarkdownFormatterTests
 
         issues.Add(new InspectIssue("src/F9.cs", 20, null, "WARNING", "R", "m9b"));
         return issues;
+    }
+
+    /// <summary>
+    ///     Returns sixteen rules, one warning each, dealt in turn over twelve files, plus two suggestions of the
+    ///     first rule in the first two files: more rule rows and more files than the Low rollup lists.
+    /// </summary>
+    private static List<InspectIssue> SeventeenRuleRowsAcrossTwelveFiles()
+    {
+        List<InspectIssue> issues = [];
+        for (var i = 1; i <= 16; i++)
+            issues.Add(new InspectIssue($"src/F{(i - 1) % 12 + 1:D2}.cs", i, null, "WARNING", $"R{i:D2}", $"m{i}"));
+
+        issues.Add(new InspectIssue("src/F01.cs", 40, null, "SUGGESTION", "R01", "m17"));
+        issues.Add(new InspectIssue("src/F02.cs", 41, null, "SUGGESTION", "R01", "m18"));
+        return issues;
+    }
+
+    private static List<InspectIssue> OneRuleAtTwoSeverities()
+    {
+        return
+        [
+            new InspectIssue("A.cs", 1, null, "WARNING", "R1", "m"),
+            new InspectIssue("A.cs", 2, null, "WARNING", "R1", "m"),
+            new InspectIssue("B.cs", 1, null, "SUGGESTION", "R1", "m"),
+            new InspectIssue("B.cs", 2, null, "SUGGESTION", "R1", "m"),
+            new InspectIssue("A.cs", 3, null, "WARNING", "R2", "m"),
+            new InspectIssue("A.cs", 4, null, "WARNING", "R2", "m"),
+            new InspectIssue("A.cs", 5, null, "WARNING", "R2", "m"),
+            new InspectIssue("B.cs", 3, null, "WARNING", "R4", "m"),
+            new InspectIssue("B.cs", 4, null, "WARNING", "R3", "m")
+        ];
     }
 
     /// <summary>

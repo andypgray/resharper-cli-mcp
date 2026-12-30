@@ -96,6 +96,8 @@ public sealed class ResharperResourcesTests
         // stays good — derived from its owner, so lengthening the window cannot leave the guide behind.
         text.ShouldContain("`report=Markdown`");
         text.ShouldContain($"{(int)InspectReportWriter.RetentionPeriod.TotalDays} days old");
+        text.ShouldContain("No timer deletes it"); // the next write attempt tries to prune expired reports
+        text.ShouldContain("just before it writes a new one, whether or not that write then succeeds");
 
         // The other half of that pair: asking for a level rather than overflowing into one, the cap-not-pin
         // rule, and the composition that answers the survey-a-legacy-solution case in one call.

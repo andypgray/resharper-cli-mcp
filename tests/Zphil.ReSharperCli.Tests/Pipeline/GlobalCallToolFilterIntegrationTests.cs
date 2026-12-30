@@ -59,12 +59,13 @@ public sealed class GlobalCallToolFilterIntegrationTests
     [Fact]
     public async Task CallTool_SuccessOverBudget_TruncatesWithInspectHintAndLogsNothing()
     {
-        // A 40-token budget (100-char cap) against the 3-issue fixture forces truncation even
-        // after progressive reduction: the reduction note alone is longer than 100 characters and counts
-        // toward the fit check, so no reduced level can fit. The renderer therefore bottoms out at Minimal, a
-        // single line with no newline before the cap, and the truncator cuts at the cap itself.
+        // A 140-token budget (a 350-character cap) against the 3-issue fixture forces truncation even after
+        // progressive reduction: the listing does not fit at Full, and the reduction note counts toward the fit
+        // check, so no reduced level fits either. The renderer bottoms out at Minimal, one line with the note
+        // under it, and the truncator keeps as much of that line as leaves the footer and the inspect hint room
+        // inside the cap.
         await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
-        harness.Environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "40");
+        harness.Environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "140");
         harness.Environment.PlantSolution("App.sln");
         string sarif = Fixtures.ReadSarif("inspect-sample.json");
         RouteJb(harness.ProcessRunner, arguments => JbStubs.Succeed(arguments, sarif));
@@ -72,10 +73,51 @@ public sealed class GlobalCallToolFilterIntegrationTests
         CallToolResult result = await harness.Client.CallToolAsync("resharper_inspect", cancellationToken: Ct);
 
         string text = result.ShouldHaveSucceeded();
-        text.ShouldStartWith("Found 3 issue(s) across 2 file(s)."); // Minimal's header, cut at the cap not mid-word
+        text.ShouldStartWith("Found 3 issue(s) across 2 file(s)."); // Minimal's header
         text.ShouldContain("--- RESPONSE TRUNCATED ---");
         text.ShouldContain("Narrow the scan");
+        text.Length.ShouldBeLessThanOrEqualTo(350);
         harness.Logs.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CallTool_TruncatedToTheSameLength_StillLogsTheTruncation()
+    {
+        // A 1-token budget (a 2-character cap) is smaller than the footer, so the response is the footer alone.
+        // The first call measures the summary and the footer; the second lengthens the rule id the summary names
+        // by the difference, so the footer replaces a summary of exactly its own length. Minimal is asked for
+        // because its note is then the shorter one, which leaves the summary shorter than the footer.
+        await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
+        harness.Environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "1");
+        harness.Environment.PlantSolution("App.sln");
+        Dictionary<string, object?> minimal = new() { ["detail"] = "Minimal" };
+        const string shortId = "R";
+        RouteJb(harness.ProcessRunner, arguments => JbStubs.Succeed(arguments, OneIssueSarif(shortId)));
+
+        await harness.Client.CallToolAsync("resharper_inspect", minimal, cancellationToken: Ct);
+        LogEntry measured = harness.Logs.ShouldHaveSingleLineWith("BeforeChars");
+        var summaryLength = measured.Property("BeforeChars").ShouldBeOfType<int>();
+        var footerLength = measured.Property("AfterChars").ShouldBeOfType<int>();
+        string longerId = new('R', shortId.Length + footerLength - summaryLength);
+        RouteJb(harness.ProcessRunner, arguments => JbStubs.Succeed(arguments, OneIssueSarif(longerId)));
+
+        CallToolResult result = await harness.Client.CallToolAsync("resharper_inspect", minimal, cancellationToken: Ct);
+
+        string text = result.ShouldHaveSucceeded();
+        text.ShouldStartWith("\n\n--- RESPONSE TRUNCATED ---");
+        harness.Logs
+            .WithProperty("BeforeChars")
+            .Select(entry => entry.Message)
+            .ShouldBe(
+            [
+                measured.Message,
+                $"Truncated the response from {footerLength} to {footerLength} characters against a 2 character budget"
+            ]);
+    }
+
+    private static string OneIssueSarif(string ruleId)
+    {
+        return $$"""{"runs":[{"results":[{"ruleId":"{{ruleId}}","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"A.cs"},"region":{"startLine":1} } }]}]}]}""";
     }
 
     [Fact]

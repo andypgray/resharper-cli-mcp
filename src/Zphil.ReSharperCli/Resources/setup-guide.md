@@ -482,8 +482,10 @@ level, so a `DETAIL REDUCED` response is safe to conclude from — unlike a trun
    returns.
 2. **High** — issues repeating a rule within a file collapse to one line carrying their line numbers and
    one example message (`` `NotAccessedPositionalProperty.Global` [WARNING] x30, lines 13-42 ``). This is
-   where a solution-wide run usually lands. The count is exact and every line number is there; what it
-   gives up is the individual message of each repeat, with one example standing for the group.
+   where a solution-wide run usually lands. The count is exact. The line numbers are a locator: a run of
+   consecutive lines is written as one range, and a group with more than twelve entries lists the first
+   twelve and counts the rest as `(+N more)`. What it gives up is the individual message of each repeat,
+   with one example standing for the group.
 3. **Medium** — only the eight most-affected files are listed; the rest are counted.
 4. **Low** — the per-file listing is replaced by a rollup of the top rules and the top files.
 5. **Minimal** — one line: totals, severity counts, and the top rules.
@@ -500,13 +502,20 @@ response spells out. It will not make a call finish sooner.
 
 **When you need every finding with its own message, pass `report=Markdown`.** It is off by default. Set it
 and `resharper_inspect` writes the whole listing at Full detail to a file and names that file at the top of
-its response, which still carries the summary the ladder produced. The two answer different questions: the
-ladder is for a caller reading a verdict in the response, and a reduced verdict is safe to conclude from;
-the report is for working through findings one at a time, which the response cannot serve on a
-solution-wide run because such a run lands on High by construction. Markdown is the only format — `jb`
+its response, which still carries the summary the ladder produced. A very small `MAX_MCP_OUTPUT_TOKENS` can cut
+the response before the end of that path, or before the note that the file could not be written. A file that was
+written is in `resharper-cli-mcp-reports` under the system temp directory. The ladder and the report answer
+different questions: the ladder is for a caller reading a verdict in the response, and a reduced verdict is safe
+to conclude from;
+the report is for working through findings one at a time, which the response cannot serve once the listing
+is reduced, as a solution-wide run's usually is: the first level that fits the budget is the one returned,
+and from High down a repeat's own message is gone. Markdown is the only format — `jb`
 writes one report per run and this server needs the SARIF to build the summary, so XML, HTML or raw SARIF
 would each cost a second full run of `jb`. The file is written under the system temp directory, in a
-directory this server owns, and is deleted once it is 7 days old.
+directory this server owns. No timer deletes it. The server tries to delete the reports there that are more
+than 7 days old just before it writes a new one, whether or not that write then succeeds, so a report stays
+until the next such attempt after that, and longer where the delete fails. A call whose inspection fails or
+times out does not get as far as writing a report, so it deletes none.
 
 The two compose, and neither subsumes the other: `detail` decides how much lands in the response, `report`
 whether all of it also lands in a file. `detail=Minimal report=Markdown` surveys a legacy solution in a
@@ -519,10 +528,17 @@ writes no report of its own, and what the ladder reduces there is a status list 
 which you can already shorten by supplying fewer.
 
 A `RESPONSE TRUNCATED` footer survives only as a last-resort backstop, for when even the smallest
-rendering overflows the budget — a very small `MAX_MCP_OUTPUT_TOKENS`, essentially. It cuts at the last
-line boundary before the cap and states how much was dropped. If you see it, the results above it are
-incomplete: re-run scoped with `files`, or raised to a higher `severity`, before concluding anything about
-the remainder.
+rendering overflows the budget — a very small `MAX_MCP_OUTPUT_TOKENS`, essentially. It keeps room inside
+the cap for the longest footer the response could get, one that counts all of it as omitted. The cut falls
+in the rest of the cap, at the last line boundary there that keeps any text, or mid-line when there is none.
+A mid-line cut that would fall between the two UTF-16 code units of a surrogate pair moves one back, so the
+character they encode is omitted whole.
+The footer states how much was dropped, and can be a few characters shorter than the room kept for it, so a
+line that would just have fitted beside it can be cut. The cut takes text from the end of the response, so at
+a budget that small it can reach the notes that lead it, the path of a written report among them. A budget
+smaller than the footer itself returns the footer alone, which is then longer than the cap. If you see it, the
+results above it are incomplete: re-run scoped with `files`, or raised to a higher `severity`, before
+concluding anything about the remainder.
 
 ## Environment variables
 
@@ -539,9 +555,9 @@ something `jb` itself is told; the `RESHARPER_MCP_` ones govern this server's ow
 | `JB_EXTENSIONS` | Semicolon-separated ReSharper plugin IDs to load. |
 | `JB_EXTENSION_SOURCE` | Custom NuGet source for those plugins. |
 | `RESHARPER_MCP_TIMEOUT_SECS` | Cap in seconds on one `jb` run, and on the wait for one already in flight (default `600`). Clamped to 60…86,400; anything unreadable falls back to `600`. |
-| `RESHARPER_MCP_PREWARM` | Set to `off` to stop the background pre-warm above. Anything else, including unset, leaves it on. |
-| `RESHARPER_MCP_CACHE_RECLAIM` | Set to `off` to keep the cache of every checkout that no longer exists, which the server otherwise deletes when a client connects — see "The cache outlives the worktree" above. Anything else, including unset, leaves the reclaim on. |
-| `RESHARPER_MCP_CLEANUP_FILTER` | Set to `off` to have every cleanup load the whole solution rather than a solution filter of its files' projects — see "What a cleanup loads" above. Anything else, including unset, leaves the filter on. |
+| `RESHARPER_MCP_PREWARM` | Set to `off` to stop the background pre-warm above. `false`, `0`, `no` and `disabled` do the same, in any letter case and with spaces around the value ignored; any other value, and unset, leaves it on. |
+| `RESHARPER_MCP_CACHE_RECLAIM` | Set to `off` to keep the cache of every checkout that no longer exists, which the server otherwise deletes when a client connects — see "The cache outlives the worktree" above. The spellings that turn `RESHARPER_MCP_PREWARM` off turn this off too; any other value, and unset, leaves the reclaim on. |
+| `RESHARPER_MCP_CLEANUP_FILTER` | Set to `off` to have every cleanup load the solution as it was given, with no solution filter of its files' projects written by the server — see "What a cleanup loads" above. The spellings that turn `RESHARPER_MCP_PREWARM` off turn this off too; any other value, and unset, leaves the filter on. |
 | `RESHARPER_MCP_LOG_LEVEL` | Minimum level for the file log (default `Warning`). Accepts Serilog or Microsoft level names; anything unrecognised falls back to `Warning`. Set it to `Information` to record what each call did to the cache — see "Logs" below. |
 | `MAX_MCP_OUTPUT_TOKENS` | Set by the MCP client, not by you — the output budget above. |
 

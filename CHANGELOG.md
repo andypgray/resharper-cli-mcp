@@ -21,6 +21,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RESHARPER_MCP_LOG_LEVEL` falls back to `Warning` for a number or a comma-separated list, as for any other
   value that is not a level name. `Debug,Error` selected `Fatal`, which dropped warnings and errors from the
   log, and `0` selected `Verbose`.
+- The setup guide, the README, `PRIVACY.md` and the `report` parameter's description said an inspection
+  report is deleted once it is seven days old. No timer deletes one: the server tries to delete the reports
+  more than seven days old just before it writes a new one, whether or not that write then succeeds, so the last
+  ones written stay until then, and one that will not delete stays until a later attempt. All four say when the
+  delete happens, and the 1.5.0 and 1.7.1 entries below are corrected to match.
+- The setup guide said the `High` level keeps every line number, that a solution-wide inspection lands on
+  `High` by construction, and that only `off` turns off the pre-warm, the cache reclaim and the cleanup
+  filter. `High` lists the first twelve line entries of a group and counts the rest, a response is rendered
+  at the first level that fits the output budget, and `false`, `0`, `no` and `disabled` turn each switch off
+  as `off` does.
+- A report file written by `resharper_inspect` no longer lists a `files` entry that named no file as scope it
+  covered. The response already leads with a note naming such entries, but the report's `Scope` line listed
+  every entry, above `No issues found.` where the rest was clean. The `Scope` line lists the other entries,
+  and a `Named no file before the run` line names the ones the server found no file for when it checked. A
+  line break inside an entry is written as `{CR}` or `{LF}`, so an entry stays on its header line.
+- A response cut by the last-resort `RESPONSE TRUNCATED` backstop stays within the output budget, footer
+  included. The cut was taken at the budget and the footer was added after it, so such a response ran over by
+  up to the length of the footer and its hint. The cut leaves room for the footer, so it can fall earlier and
+  the count of characters omitted can be larger. A budget smaller than the footer itself returns the footer
+  alone, which is longer than the budget.
+- A response cut by the `RESPONSE TRUNCATED` backstop does not end its kept text on half of a surrogate pair.
+  A cut with no line boundary to fall on is taken at a count of UTF-16 code units, so it could land between
+  the two that encode one character outside the Basic Multilingual Plane, an emoji for example, and keep the
+  first. Such a cut moves one code unit back: the character is omitted whole, and the count of characters
+  omitted includes both of its code units.
+- `resharper_inspect`'s one-line `Minimal` summary counts a rule once when its issues carry more than one
+  severity. Such a rule was listed once per severity, ranked by each part of its count, and counted once per
+  severity in `(+N rule(s) not listed)`. Its issues are summed under one entry. The `Low` rollup, which
+  prints the severity beside each rule, still lists it once per severity.
 
 ## [1.9.0] - 2026-12-14
 
@@ -169,10 +198,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `PRIVACY.md` and the README's Privacy Policy said the diagnostic log was the only thing the server
-  writes. It also writes the inspection reports that a `report` argument asks for, and deletes them after
-  seven days. It also keeps bookkeeping files in ReSharper's cache directory, which record each solution's
-  path, the `jb` build that ran it and how long its runs took. Both texts now name all three. Nothing leaves
-  the machine, as before.
+  writes. It also writes the inspection reports that a `report` argument asks for, and tries to delete those
+  more than seven days old just before it writes another. It also keeps bookkeeping files in ReSharper's cache
+  directory, which record each solution's path, the `jb` build that ran it and how long its runs took. Both
+  texts now name all three. Nothing leaves the machine, as before.
 
 - The README and the setup guide said a reduced inspection result still names every file. From the
   `Medium` level down it names only the files with the most issues. Every issue and every file is still
@@ -546,7 +575,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the rendering that fits collapses issues repeating a rule within a file to one example. It is off by
   default, and markdown is the only format — `jb` writes one report per run and this server needs the SARIF
   to build the summary, so XML, HTML or raw SARIF would each cost a second full run. The file lands under the
-  system temp directory, in a directory the server owns, and is deleted once it is 7 days old.
+  system temp directory, in a directory the server owns, and once it is more than 7 days old the server tries to
+  delete it just before writing another.
 
 - A `detail` argument on `resharper_inspect`, naming the most detailed level its response may use — `Full`
   down to a one-line `Minimal`. Until now the only way to reach the rollup was to overflow the output

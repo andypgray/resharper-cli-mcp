@@ -238,7 +238,7 @@ internal static class IssueMarkdownFormatter
     /// <summary>Renders Minimal: one line of totals, severity counts, and the top rules.</summary>
     private static string FormatMinimal(IReadOnlyList<InspectIssue> issues, List<FileGroup> files)
     {
-        List<RuleRollup> rules = RollUpRules(issues);
+        List<RuleCount> rules = CountByRule(issues);
 
         string topRules = string.Join(
             ", ", rules.Take(MaxMinimalRules).Select(rule => $"`{rule.RuleId}` x{rule.Count}"));
@@ -331,6 +331,25 @@ internal static class IssueMarkdownFormatter
             .ToList();
     }
 
+    /// <summary>
+    ///     Counts issues per rule across the solution, whatever severity each was reported at, ranked by count,
+    ///     then rule id.
+    /// </summary>
+    /// <remarks>
+    ///     Keyed by rule alone where <see cref="RollUpRules" /> keys by rule and severity, because Minimal prints
+    ///     no severity beside a rule: keyed as Low is, a rule reported at two severities would be listed twice
+    ///     and counted twice among the rules not listed.
+    /// </remarks>
+    private static List<RuleCount> CountByRule(IReadOnlyList<InspectIssue> issues)
+    {
+        return issues
+            .GroupBy(issue => issue.RuleId, StringComparer.Ordinal)
+            .Select(group => new RuleCount(group.Key, group.Count()))
+            .OrderByDescending(rule => rule.Count)
+            .ThenBy(rule => rule.RuleId, StringComparer.Ordinal)
+            .ToList();
+    }
+
     /// <summary>Formats severity counts most-serious-first, for example <c>1 ERROR, 5 WARNING</c>.</summary>
     private static string SeverityBreakdown(IEnumerable<InspectIssue> issues)
     {
@@ -364,4 +383,6 @@ internal static class IssueMarkdownFormatter
     private sealed record RuleGroup(string RuleId, string Severity, List<InspectIssue> Issues);
 
     private sealed record RuleRollup(string RuleId, string Severity, int Count, int FileCount);
+
+    private sealed record RuleCount(string RuleId, int Count);
 }

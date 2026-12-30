@@ -69,8 +69,10 @@ internal sealed class ResharperTools(
 
     /// <remarks>
     ///     Annotated read-only even with <paramref name="report" /> on the surface, because a report is one file
-    ///     in a directory this server owns and names in its response, and nothing in the workspace, the solution
-    ///     or the cache is touched.
+    ///     in a directory this server chose and the caller cannot. Writing it, and the prune and the mode change
+    ///     that go with it, touch nothing in the workspace, the solution or the cache, unless the reports
+    ///     directory, with every link in its path followed, is one of them or is inside one.
+    ///     <see cref="InspectReportWriter.WriteMarkdown" /> does not check for that.
     /// </remarks>
     [McpServerTool(
         Name = InspectToolName,
@@ -94,8 +96,9 @@ internal sealed class ResharperTools(
         [Description(
             "Write the complete itemised findings to a file, and name it in the response. Markdown lists "
             + "every issue with its own message, which is what the response listing collapses once a "
-            + "solution-wide run exceeds the output budget. The file lands in a directory this server owns "
-            + "and is pruned after 7 days; the response carries the summary either way.")]
+            + "solution-wide run exceeds the output budget. The file lands in a directory this server owns, "
+            + "and an attempt to write another more than 7 days later prunes it where it can; the response carries "
+            + "the summary either way.")]
         InspectReport report = InspectReport.None,
         [Description(
             "Cap on the detail the response carries: Full lists every issue on its own line, and Minimal is "
@@ -139,7 +142,7 @@ internal sealed class ResharperTools(
             return full ??= IssueMarkdownFormatter.Format(issues, DetailLevel.Full);
         }
 
-        InspectReportOutcome? written = WriteReport(report, RenderFull, config, severity, scope);
+        InspectReportOutcome? written = WriteReport(report, RenderFull, config, severity, scope, missingScope);
 
         // Concatenated in reading order, from what was dropped before the run to where the full listing went.
         // Each can be empty.
@@ -195,7 +198,8 @@ internal sealed class ResharperTools(
         Func<string> renderFull,
         ResolvedConfig config,
         InspectSeverity severity,
-        IReadOnlyList<string>? scope)
+        IReadOnlyList<string>? scope,
+        IReadOnlyList<string> missingScope)
     {
         if (report == InspectReport.None) return null;
 
@@ -204,6 +208,7 @@ internal sealed class ResharperTools(
             config.SolutionPath,
             severity.ToJbToken(),
             scope,
+            missingScope,
             DateTimeOffset.UtcNow);
 
         return reportWriter.WriteMarkdown(document, config.SolutionPath);

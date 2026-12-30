@@ -8,8 +8,10 @@ namespace Zphil.ReSharperCli.Formatting;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         As a prefix outside the reduction ladder it survives <c>Minimal</c> and hard truncation alike, which
-///         is when the response is most reduced and the file matters most.
+///         As a prefix outside the reduction ladder it survives <c>Minimal</c>, which is when the response is
+///         most reduced and the file matters most. A hard truncation takes text from the tail: the listing
+///         first, and then this note, the last of the preambles. The cut can take the path only where the output
+///         budget, less the room kept for the truncation footer, runs out before this line ends.
 ///     </para>
 ///     <para>
 ///         It does not claim the file holds anything the response lacks. A scoped scan that fits at

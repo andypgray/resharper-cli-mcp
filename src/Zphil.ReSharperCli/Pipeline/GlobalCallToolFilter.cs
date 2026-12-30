@@ -97,10 +97,10 @@ internal static class GlobalCallToolFilter
                     foreach (ContentBlock contentBlock in result.Content)
                         if (contentBlock is TextContentBlock textBlock)
                         {
-                            int before = textBlock.Text.Length;
-                            textBlock.Text = ResponseTruncator.TruncateIfNeeded(textBlock.Text, hint, maxChars);
+                            string before = textBlock.Text;
+                            textBlock.Text = ResponseTruncator.TruncateIfNeeded(before, hint, maxChars);
 
-                            ReportShaping(logger, before, textBlock.Text.Length, maxChars);
+                            ReportShaping(logger, before, textBlock.Text, maxChars);
                         }
                 }
 
@@ -142,16 +142,17 @@ internal static class GlobalCallToolFilter
     /// </summary>
     /// <remarks>
     ///     Silent when it did not: the rendering ladder having already fitted the response is the ordinary
-    ///     case, and the interesting event is the one where even <c>Minimal</c> overflowed.
+    ///     case, and the interesting event is the one where even <c>Minimal</c> overflowed. The texts are
+    ///     compared rather than their lengths, because a cut response can be as long as the one it replaces.
     /// </remarks>
-    private static void ReportShaping(ILogger? logger, int before, int after, int maxChars)
+    private static void ReportShaping(ILogger? logger, string before, string after, int maxChars)
     {
         if (before == after) return;
 
         logger?.LogDebug(
             "Truncated the response from {BeforeChars} to {AfterChars} characters against a {MaxChars} character budget",
-            before,
-            after,
+            before.Length,
+            after.Length,
             maxChars);
     }
 

@@ -64,25 +64,44 @@ internal static class ResponseTruncator
 
     /// <summary>
     ///     Returns <paramref name="text" /> unchanged when it fits within <paramref name="maxChars" />;
-    ///     otherwise returns a truncated copy with a "RESPONSE TRUNCATED" footer.
+    ///     otherwise returns a truncated copy with a "RESPONSE TRUNCATED" footer, the two together within
+    ///     <paramref name="maxChars" /> wherever the footer alone fits.
     /// </summary>
     /// <remarks>
     ///     The footer closes with <paramref name="hint" /> when one is given: the domain's own word on the cut,
-    ///     which this generic backstop cannot know itself.
+    ///     which this generic backstop cannot know itself. A budget smaller than the footer returns the footer
+    ///     with none of the text, and that response is longer than the budget.
     /// </remarks>
     public static string TruncateIfNeeded(string text, string hint, int maxChars)
     {
         if (text.Length <= maxChars) return text;
 
-        int cutPoint = text.LastIndexOf('\n', maxChars - 1);
-        if (cutPoint <= 0) cutPoint = maxChars;
+        // The cut leaves room for the widest footer this response can get, the one that omits all of it, so the
+        // footer lands inside the budget with the text it follows.
+        int reserve = Footer(text.Length, maxChars, text.Length, hint).Length;
+        int keep = Math.Max(maxChars - reserve, 0);
+
+        // The newline at the cut is not kept, so one directly after the room still fits.
+        int cutPoint = text.LastIndexOf('\n', keep);
+        if (cutPoint <= 0) cutPoint = keep;
+
+        // A cut between the halves of a surrogate pair would end the kept text on half a character, so it moves
+        // to before the pair.
+        if (cutPoint > 0 && char.IsHighSurrogate(text[cutPoint - 1]) && char.IsLowSurrogate(text[cutPoint])) cutPoint--;
 
         string truncated = text[..cutPoint];
         int droppedChars = text.Length - cutPoint;
+
+        return truncated + Footer(text.Length, maxChars, droppedChars, hint);
+    }
+
+    /// <summary>Renders the footer, led by the blank line that separates it from the text it follows.</summary>
+    private static string Footer(int length, int maxChars, int droppedChars, string hint)
+    {
         string suffix = hint.Length > 0 ? $" {hint}" : "";
 
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{truncated}\n\n--- RESPONSE TRUNCATED ---\nOutput was {text.Length:N0} characters, limit is {maxChars:N0} ({droppedChars:N0} characters omitted).\nThe results above are incomplete.{suffix}");
+            $"\n\n--- RESPONSE TRUNCATED ---\nOutput was {length:N0} characters, limit is {maxChars:N0} ({droppedChars:N0} characters omitted).\nThe results above are incomplete.{suffix}");
     }
 }

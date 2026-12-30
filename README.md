@@ -79,7 +79,7 @@ Found 2 issue(s) across 1 file(s):
 - **Line 24** [SUGGESTION] `FieldCanBeMadeReadOnly.Local`: Field can be made readonly.
 ```
 
-`report=Markdown` writes every issue with its own message to a file under the system temp directory. The response names the file, and the server deletes it after seven days. `detail` caps how detailed the response may be, down to a one-line `Minimal`, so `detail=Minimal report=Markdown` surveys a legacy solution in one call.
+`report=Markdown` writes every issue with its own message to a file under the system temp directory. The response names the file, unless a very small `MAX_MCP_OUTPUT_TOKENS` cuts it off before the end of the path. Just before the server writes a report, it tries to delete the ones more than seven days old, and it deletes none at any other time. `detail` caps how detailed the response may be, down to a one-line `Minimal`, so `detail=Minimal report=Markdown` surveys a legacy solution in one call.
 
 `resharper_cleanup` changes style, never behaviour: formatting, using directives, `var` style, modifier order, redundant qualifiers and parentheses, braces. Without a `profile` argument it uses the profile named under `SilentCleanupProfile` in the solution's settings, then `Built-in: Full Cleanup`. Where Full Cleanup would churn legacy code, name a narrower profile there. Every call then uses it, including calls from an agent that does not know it exists.
 

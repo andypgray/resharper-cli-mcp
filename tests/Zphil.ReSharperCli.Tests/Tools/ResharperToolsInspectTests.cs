@@ -356,6 +356,35 @@ public sealed class ResharperToolsInspectTests : IDisposable
     }
 
     [Fact]
+    public async Task InspectAsync_ReportOverAScopeWithAMissingEntry_NamesItApartFromTheScope()
+    {
+        // The response leads with a note naming the entry, and the file is read later without it: listed as
+        // scope, the entry would read as covered by the clean result below it.
+        SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools(_environment.CreateTempDirectory());
+
+        string result = await tools.InspectAsync(["src/A.cs", "src/Typo.cs"], report: InspectReport.Markdown, cancellationToken: Ct);
+
+        string document = File.ReadAllText(ShouldNameAReportFile(result));
+        document.ShouldContain("- Scope: src/A.cs\n- Named no file before the run: \"src/Typo.cs\"\n- Generated: ");
+        document.ShouldEndWith("No issues found.");
+    }
+
+    [Fact]
+    public async Task InspectAsync_ReportOverAScopeThatNamedNoFileAtAll_DoesNotCallItTheWholeSolution()
+    {
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools(_environment.CreateTempDirectory());
+
+        string result = await tools.InspectAsync(["src/Typo.cs"], report: InspectReport.Markdown, cancellationToken: Ct);
+
+        string document = File.ReadAllText(ShouldNameAReportFile(result));
+        document.ShouldContain("- Scope: none of the files entries named a file before the run\n");
+        document.ShouldNotContain("whole solution");
+    }
+
+    [Fact]
     public async Task InspectAsync_ReportMarkdownAndASqueezedBudget_KeepsTheNoteAndHoldsWhatTheResponseDropped()
     {
         // The case the parameter exists for. The response is reduced to the one-liner while the
@@ -480,6 +509,27 @@ public sealed class ResharperToolsInspectTests : IDisposable
         string document = File.ReadAllText(ShouldNameAReportFile(result));
         document.ShouldContain("File000.cs");
         document.ShouldContain("File199.cs");
+    }
+
+    [Fact]
+    public async Task InspectAsync_ReportThatCannotBeWritten_LeadsWithTheWarningAndStillOffersAReport()
+    {
+        // A file where the reports directory belongs makes the write fail. The call asked for Minimal, so the
+        // only remedy the note can carry is the report, and a failed write must not read as one already written.
+        string reportRoot = _environment.CreateTempDirectory();
+        File.WriteAllText(Path.Combine(reportRoot, InspectReportWriter.ReportsDirectoryName), "not a directory");
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
+        ResharperTools tools = Tools(reportRoot);
+
+        string result = await tools.InspectAsync(
+            report: InspectReport.Markdown, detail: InspectDetail.Minimal, cancellationToken: Ct);
+
+        result.ShouldStartWith("WARNING: the full report could not be written to \"");
+        result.ShouldEndWith(
+            "Found 3 issue(s) across 2 file(s). 2 WARNING, 1 SUGGESTION. Top rules: `RedundantUsingDirective` x1, "
+            + "`UnusedField.Compiler` x1, `UnusedMember.Global` x1.\n\n--- DETAIL REDUCED ---\n"
+            + "Rendered at the requested detail level Minimal: totals, severity counts, and the top rules only. "
+            + IssueMarkdownFormatter.FullReportHint);
     }
 
     [Fact]

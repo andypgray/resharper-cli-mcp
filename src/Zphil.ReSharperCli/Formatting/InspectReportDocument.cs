@@ -4,7 +4,8 @@ namespace Zphil.ReSharperCli.Formatting;
 
 /// <summary>
 ///     Composes the file <c>resharper_inspect</c> writes when a caller asks for a report: a short provenance
-///     header, then the <see cref="IssueMarkdownFormatter" /> rendering at <see cref="DetailLevel.Full" />.
+///     header, any <see cref="ConfigWarningBanner" /> warning about the settings, then the
+///     <see cref="IssueMarkdownFormatter" /> rendering at <see cref="DetailLevel.Full" />.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -24,7 +25,9 @@ internal static class InspectReportDocument
     /// <summary>
     ///     Composes the document. <paramref name="missingScope" /> is the entries of
     ///     <paramref name="scope" /> the caller found to name no file before the run, which the header leaves
-    ///     out of the scope and lists on a line of their own.
+    ///     out of the scope and lists on a line of their own. <paramref name="settingsWarning" /> is the
+    ///     <see cref="ConfigWarningBanner" /> text the response led with, written between the header and the
+    ///     listing because the file is read without that response.
     /// </summary>
     public static string Compose(
         string fullListing,
@@ -32,7 +35,8 @@ internal static class InspectReportDocument
         string severity,
         IReadOnlyList<string>? scope,
         IReadOnlyList<string> missingScope,
-        DateTimeOffset generatedAt)
+        DateTimeOffset generatedAt,
+        string settingsWarning = "")
     {
         HashSet<string> missing = new(missingScope, StringComparer.Ordinal);
         IReadOnlyList<string> requested = scope ?? [];
@@ -58,7 +62,7 @@ internal static class InspectReportDocument
         header.Add("");
         header.Add("");
 
-        return string.Join("\n", header) + fullListing;
+        return string.Join("\n", header) + settingsWarning + fullListing;
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Zphil.ReSharperCli.Discovery;
+using Zphil.ReSharperCli.Formatting;
 
 namespace Zphil.ReSharperCli.Services;
 
@@ -38,9 +39,7 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         // calls of an agent that does not know the profile exists. A blank argument reads as unspecified,
         // matching how a blank declared profile reads. Resolved here rather than by the caller so every
         // entry into cleanup gets the same chain, and the profile this run reports is the one it used.
-        string resolvedProfile = CleanupProfileReader.Normalize(profile)
-                                 ?? config.CleanupProfile
-                                 ?? DefaultProfile;
+        string resolvedProfile = CleanupProfileReader.Normalize(profile) ?? DeclaredProfileOrDefault(config);
 
         // This tool mutates files in place, so verify concrete paths exist before invoking jb — a typo
         // should fail fast and name the offending path, not silently clean up nothing.
@@ -131,6 +130,29 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
             : FilePathList.ToIncludePattern;
 
         return files.Select(entry => spell(entry, solutionDirectory)).ToList();
+    }
+
+    /// <summary>
+    ///     Returns the profile a call that names none runs with: the one the settings declare, else
+    ///     <see cref="DefaultProfile" />.
+    /// </summary>
+    /// <remarks>
+    ///     Throws when a settings file was found and could not be read. The profile it declares is unknown, and
+    ///     <see cref="DefaultProfile" /> is the broadest built-in profile, so running it could rewrite the code
+    ///     a declared profile exists to protect. The message leads with the <see cref="ConfigWarningBanner" />,
+    ///     because the file it names can be one resolution fell through to past a missing
+    ///     <c>JB_SETTINGS_PATH</c>, and the error is the whole result.
+    /// </remarks>
+    private static string DeclaredProfileOrDefault(ResolvedConfig config)
+    {
+        if (config.CleanupProfileFailure is not { } failure) return config.CleanupProfile ?? DefaultProfile;
+
+        throw new UserErrorException(
+            ConfigWarningBanner.For(config.Warnings)
+            + $"Could not read the ReSharper settings file \"{failure.Path}\" "
+            + $"({ConfigWarningBanner.SingleLine(failure.Reason)}), so the cleanup profile it may declare is "
+            + "unknown. No file was cleaned up. Repair the file, or pass the profile argument to name the "
+            + "profile to run.");
     }
 
     /// <summary>

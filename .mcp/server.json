@@ -39,7 +39,7 @@
         },
         {
           "name": "JB_SETTINGS_PATH",
-          "description": "Explicit .DotSettings file for jb, mounted as a Custom layer above the solution's and every project's own settings.",
+          "description": "Explicit .DotSettings file for jb, mounted as a Custom layer above the solution's and every project's own settings unless it is the solution's own or the global settings file.",
           "isRequired": false,
           "isSecret": false
         },

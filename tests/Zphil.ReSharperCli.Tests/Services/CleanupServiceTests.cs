@@ -283,6 +283,41 @@ public sealed class CleanupServiceTests : IDisposable
         await _processRunner.DidNotReceive().AnyRun();
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task RunAsync_NoProfileAndAnUnreadableSettingsFile_RefusesNamingTheFileTheReasonAndBothWaysOn(string? profile)
+    {
+        // A blank profile reads as none passed, so it is refused as an omitted one is.
+        SolutionFiles.Plant(_solutionDirectory, "src/A.cs");
+        SettingsReadFailure failure = new(
+            "C:/repo/App.sln.DotSettings", "An XML comment cannot contain '--'. Line 12, position 40.");
+        ResolvedConfig config = _config with { CleanupProfileFailure = failure };
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(config, ["src/A.cs"], profile, Ct));
+
+        exception.Message.ShouldBe(
+            "Could not read the ReSharper settings file \"C:/repo/App.sln.DotSettings\" "
+            + "(An XML comment cannot contain '--'. Line 12, position 40.), so the cleanup profile it may declare "
+            + "is unknown. No file was cleaned up. Repair the file, or pass the profile argument to name the "
+            + "profile to run.");
+        await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Fact]
+    public async Task RunAsync_ReadFailureReasonSpanningLines_IsFlattenedOntoOne()
+    {
+        // The reason is an exception message, and an embedded newline would break the sentence it sits in.
+        SolutionFiles.Plant(_solutionDirectory, "src/A.cs");
+        SettingsReadFailure failure = new("C:/repo/App.sln.DotSettings", "Access denied.\r\nRetry as admin.");
+        ResolvedConfig config = _config with { CleanupProfileFailure = failure };
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(config, ["src/A.cs"], null, Ct));
+
+        exception.Message.ShouldContain("(Access denied. Retry as admin.)");
+    }
+
     private void StubExit(int exitCode)
     {
         _processRunner

@@ -4,24 +4,29 @@ using Zphil.ReSharperCli.Infrastructure;
 namespace Zphil.ReSharperCli.Discovery;
 
 /// <summary>
-///     Represents what went wrong while resolving configuration, in a form a tool can report rather than only
+///     Represents configuration that was dropped while resolving, in a form a tool can report rather than only
 ///     log.
 /// </summary>
 /// <remarks>
-///     Neither fails a call. Both degrade it silently, which is why they are reported, and their blast radii
-///     differ: <see cref="MissingSettingsPath" /> means the settings file the user named was never applied,
-///     taking inspection severities and cleanup profiles with it, while <see cref="SettingsRead" /> means
-///     <c>jb</c> was still given the file and only this server's own profile lookup failed, so cleanup fell
-///     back to a broader profile.
+///     It fails no call and degrades one silently, which is why it is reported:
+///     <see cref="MissingSettingsPath" /> means the settings file the user named was never applied, taking
+///     inspection severities and cleanup profiles with it. A settings file that was found and could not be read
+///     is not one of these; it is <see cref="ResolvedConfig.CleanupProfileFailure" />.
 /// </remarks>
-internal sealed record ConfigWarnings(string? MissingSettingsPath, SettingsReadFailure? SettingsRead);
+internal sealed record ConfigWarnings(string? MissingSettingsPath);
 
 /// <summary>Represents everything needed to shell out to <c>jb</c>.</summary>
 /// <remarks>
 ///     <paramref name="SolutionPath" /> and <paramref name="CacheHome" /> are always resolved absolute.
 ///     <paramref name="SettingsPathIsCustomLayer" /> says whether <paramref name="SettingsPath" /> rides
-///     <c>jb</c>'s command line as <c>--settings</c>: true only when it names a file outside every location
-///     <c>jb</c> mounts itself, a file <c>jb</c> cannot find on its own. <paramref name="JbVersion" /> is what
+///     <c>jb</c>'s command line as <c>--settings</c>: true for any path but those of the solution's own
+///     settings file and the global one, so a project's own <c>.csproj.DotSettings</c> is passed, and so is a
+///     link to either of the two.
+///     <paramref name="CleanupProfileFailure" /> is set when a settings file the profile lookup reached was
+///     found and could not be read. <paramref name="CleanupProfile" /> is then null because it is unknown, not
+///     because none is declared, so a cleanup that names no profile has nothing safe to run. <c>jb</c> reads the
+///     settings file itself and can finish without what it could not read, so an inspection, and a cleanup that
+///     names its profile, run and report the failure with their result. <paramref name="JbVersion" /> is what
 ///     the located <c>jb</c> reported itself as, and reaches no command line; it is nullable although
 ///     <see cref="JbInstallation.Version" /> is not, because "no build known" turns the staleness judgement
 ///     off.
@@ -31,6 +36,7 @@ internal sealed record ResolvedConfig(
     string? SettingsPath,
     bool SettingsPathIsCustomLayer,
     string? CleanupProfile,
+    SettingsReadFailure? CleanupProfileFailure,
     string CacheHome,
     string? Extensions,
     string? ExtensionSource,
@@ -101,18 +107,19 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
             ? SolutionFilterFile.ReadSolutionPath(solution.Path)
             : solution.Path;
         SettingsResolution settings = ResolveSettingsPath(settingsAnchor);
-        DeclaredCleanupProfile declaredProfile = CleanupProfileReader.Read(settings.Path, logger);
+        DeclaredCleanupProfile declaredProfile = ReadDeclaredProfile(settings);
 
         ResolvedConfig config = new(
             solution.Path,
             settings.Path,
             settings.IsCustomLayer,
             declaredProfile.Name,
+            declaredProfile.Failure,
             ResolveCacheHome(),
             EmptyToNull(environment.GetVariable("JB_EXTENSIONS")),
             EmptyToNull(environment.GetVariable("JB_EXTENSION_SOURCE")),
             installation.ExecutablePath,
-            new ConfigWarnings(settings.MissingEnvPath, declaredProfile.Failure),
+            new ConfigWarnings(settings.MissingEnvPath),
             installation.Version);
 
         Report(config, solution.Source);
@@ -214,7 +221,11 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
         if (!string.IsNullOrEmpty(envPath))
         {
             string resolved = Path.GetFullPath(envPath, environment.CurrentDirectory);
-            if (File.Exists(resolved)) return new SettingsResolution(resolved, null, !JbMountsItself(resolved, solutionPath));
+            if (File.Exists(resolved))
+            {
+                bool isCustomLayer = !JbMountsItself(resolved, solutionPath);
+                return new SettingsResolution(resolved, null, isCustomLayer, DiscoverSettingsPath(solutionPath));
+            }
 
             // Never throw on a bad settings path — warn and fall through to the other sources. Recorded as
             // well as logged: it silently drops both configuration axes, so the caller has to be told.
@@ -222,13 +233,43 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
             missingEnvPath = envPath;
         }
 
+        return new SettingsResolution(DiscoverSettingsPath(solutionPath), missingEnvPath, false, null);
+    }
+
+    /// <summary>
+    ///     Returns the first settings file that exists among those <c>jb</c> mounts itself: the solution's
+    ///     adjacent <c>{solution}.DotSettings</c>, then the shared <c>GlobalSettingsStorage.DotSettings</c>.
+    /// </summary>
+    private string? DiscoverSettingsPath(string solutionPath)
+    {
         string solutionSettings = solutionPath + ".DotSettings";
-        if (File.Exists(solutionSettings)) return new SettingsResolution(solutionSettings, missingEnvPath, false);
+        if (File.Exists(solutionSettings)) return solutionSettings;
 
         string globalSettings = GlobalSettingsPath();
-        if (File.Exists(globalSettings)) return new SettingsResolution(globalSettings, missingEnvPath, false);
+        return File.Exists(globalSettings) ? globalSettings : null;
+    }
 
-        return new SettingsResolution(null, missingEnvPath, false);
+    /// <summary>Reads the cleanup profile a call that names none runs with.</summary>
+    /// <remarks>
+    ///     A <c>JB_SETTINGS_PATH</c> file that declares none defers to the file the chain lands on without the
+    ///     variable, because <c>jb</c> applies the named file together with the solution's settings rather than
+    ///     in place of them. A file that cannot be read ends the lookup with its failure: what it declares is
+    ///     unknown, so no other file answers for it.
+    /// </remarks>
+    private DeclaredCleanupProfile ReadDeclaredProfile(SettingsResolution settings)
+    {
+        DeclaredCleanupProfile declared = CleanupProfileReader.Read(settings.Path, logger);
+        if (settings.ProfileFallbackPath is not { } fallbackPath) return declared;
+        if (declared.Name is not null || declared.Failure is not null) return declared;
+
+        // Debug: the read costs the call nothing, and the log is the one place the source of a default
+        // profile shows.
+        logger.LogDebug(
+            "JB_SETTINGS_PATH file {SettingsPath} declares no cleanup profile, so the default is read from {FallbackPath}",
+            settings.Path,
+            fallbackPath);
+
+        return CleanupProfileReader.Read(fallbackPath, logger);
     }
 
     /// <summary>
@@ -309,7 +350,10 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
     ///     Both travel together because a bad env path does not stop the chain: it can fall through to an
     ///     adjacent or shared settings file, and the caller is owed the warning either way.
     ///     <see cref="IsCustomLayer" /> can be true only for the env branch, since the others land on files
-    ///     <c>jb</c> mounts itself.
+    ///     <c>jb</c> mounts itself. <see cref="ProfileFallbackPath" /> is the file the chain lands on without
+    ///     the variable, set only when the variable supplied <see cref="Path" />. It can be that same file, since
+    ///     two spellings cannot be compared to say whether they are one file. A first read that finds no declared
+    ///     profile is then followed by a second read of that file, which answers with what the file holds by then.
     /// </remarks>
-    private sealed record SettingsResolution(string? Path, string? MissingEnvPath, bool IsCustomLayer);
+    private sealed record SettingsResolution(string? Path, string? MissingEnvPath, bool IsCustomLayer, string? ProfileFallbackPath);
 }

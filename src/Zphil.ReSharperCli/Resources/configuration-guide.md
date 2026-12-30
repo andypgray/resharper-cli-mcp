@@ -118,9 +118,9 @@ This server resolves a settings file in this order:
 3. `GlobalSettingsStorage.DotSettings` in the JetBrains shared directory,
 4. none.
 
-It passes `--settings` to `jb` only when the result is a file `jb` does not find itself, which means a
-`JB_SETTINGS_PATH` outside the two discovered locations. `--settings` mounts its file as a Custom layer above
-the whole stack. Passing a discovered file along would therefore demote every project layer, and a
+It passes `--settings` to `jb` only when the result is a `JB_SETTINGS_PATH` outside the locations in levels 2
+and 3, a project's own `{project}.csproj.DotSettings` included. `--settings` mounts its file as a Custom layer
+above the whole stack. Passing the file of level 2 or 3 would therefore demote every project layer, and a
 `{project}.csproj.DotSettings` the solution relies on would stop applying without any warning. Levels 2 and 3
 still matter to this server, because the declared cleanup profile below is read from the resolved file, but
 `jb` applies them on its own.
@@ -165,21 +165,54 @@ existing entry instead of writing a new one by hand.
    ReSharper's own "profile to use when nobody picks one",
 3. `Built-in: Full Cleanup`.
 
+When `JB_SETTINGS_PATH` supplies the resolved settings file and that file declares no profile, step 2 reads the
+file the settings order above lands on without the variable: `{solution}.DotSettings`, or the global file when
+the solution has none. `jb` applies a `JB_SETTINGS_PATH` file together with the solution's settings, not in
+place of them, so the profile the solution declares stays the default. A `JB_SETTINGS_PATH` file that cannot be
+read is not passed over: the call fails as described below.
+
 Declaring the profile in `.sln.DotSettings` makes a repo-wide narrowing last, because it is committed with
 the repo and applies to callers who do not know the profile exists. The settings file is read again on every call, so
 a profile you declare now governs the next `resharper_cleanup`, with no server restart. A direct
 `jb cleanupcode` run does not read that key. It always defaults to Full Cleanup and needs an explicit
 `--profile`.
 
-If step 2 cannot be read, the cleanup result reports it. ReSharper's settings reader is more forgiving than
-the XML specification, most visibly about comments. A `--` inside `<!-- … -->` is illegal XML, and ReSharper
-reads it without complaint. This server tolerates the same, so it does not lose a profile that `jb` itself would
-have applied. When a settings file is broken beyond that, the `resharper_cleanup` result opens with a
-`WARNING:` naming the file and the fault. By then the fallback to `Built-in: Full Cleanup` has already
-rewritten the code the declared profile was protecting. `resharper_inspect` gives no warning, because `jb`
-reads that file itself and parses it without trouble, so inspection severities are unaffected. The other
-warning, for a `JB_SETTINGS_PATH` that names a missing file, appears on both tools, because it drops the
-settings file from the run entirely.
+If the settings file step 2 reads exists and cannot be read, a `resharper_cleanup` call with no `profile`
+argument fails before the cleanup starts, and no file is rewritten. The profile that file declares is unknown, and
+`Built-in: Full Cleanup` could rewrite the code a declared profile protects. The error names the file and the
+fault. Repair the file, or pass `profile` on the call. A call that passes `profile` runs, and so does
+`resharper_inspect`, which runs no profile. A file another process holds locked fails one call this way, and the
+next call reads it again. An empty file, or one cut short, is refused like any other that does not parse.
+
+The result of a call that runs over such a file opens with a `WARNING:` naming the file and the fault, and a report
+file written with `report=Markdown` carries the same warning. `jb` reads the settings file itself, and it can
+finish a run without one it cannot read. Observed 2026-12-30 with `jb` 2026.3.0, `inspectcode` and `cleanupcode`
+both exited 0 in each of these cases:
+
+- A file with merge conflict markers above its entries, passed as `--settings` or beside the solution, applied none
+  of its settings.
+- A file another process held locked, and a link whose target was gone, each passed as `--settings`, applied none.
+- A file cut short, passed as `--settings` or beside the solution, applied the entry before the cut and not the one
+  the cut fell in.
+
+For a file passed as `--settings`, `jb` printed that the layer was mounted in each of these cases, so that line does
+not show that the settings applied.
+
+The warning covers the settings file the profile lookup above reads. `jb` also mounts files that lookup does not
+open, and a fault in one of them is not reported. Unless `JB_SETTINGS_PATH` names it, that is the case for a project's
+own `.DotSettings`, for the global file when the solution has a settings file, and for the solution's file when
+`JB_SETTINGS_PATH` names another file that declares a profile.
+
+ReSharper's settings reader is more forgiving than the XML specification, most visibly about comments. A `--`
+inside `<!-- … -->` is illegal XML, and ReSharper reads it without complaint. This server tolerates the same,
+so a file `jb` itself reads does not fail the call.
+
+A `JB_SETTINGS_PATH` that names a missing file is not such a failure. Resolution moves on to the next settings
+source, and the results of `resharper_inspect` and `resharper_cleanup` open with a `WARNING:` naming the
+variable, because the settings it names were not applied. When the next source is a file that cannot be read,
+the cleanup's error opens with the same warning. A `JB_SETTINGS_PATH` this server cannot examine, such as a file
+in a directory its account may not search, reads as missing and gets the warning. A global settings file it
+cannot examine reads as absent, with no warning.
 
 ## What cannot be configured here
 

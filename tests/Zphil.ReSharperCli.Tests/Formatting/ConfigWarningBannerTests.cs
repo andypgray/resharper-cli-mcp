@@ -13,83 +13,52 @@ namespace Zphil.ReSharperCli.Tests.Formatting;
 /// </summary>
 public sealed class ConfigWarningBannerTests
 {
-    private static readonly SettingsReadFailure ReadFailure =
-        new("C:/repo/App.sln.DotSettings", "An XML comment cannot contain '--'. Line 12, position 40.");
+    private static readonly ConfigWarnings MissingSettings = new("C:/repo/gone.DotSettings");
 
     [Fact]
-    public void ForCleanup_NoWarnings_IsEmpty()
+    public void For_NoWarnings_IsEmpty()
     {
-        string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, null));
+        string banner = ConfigWarningBanner.For(new ConfigWarnings(null));
 
         // The ordinary case adds nothing at all, not even a blank line.
         banner.ShouldBe("");
     }
 
     [Fact]
-    public void ForInspect_NoWarningsRecordedAtAll_IsEmpty()
+    public void For_MissingSettingsPath_NamesTheEnvironmentVariableAndThePath()
     {
-        string banner = ConfigWarningBanner.ForInspect(new ConfigWarnings(null, null));
+        string banner = ConfigWarningBanner.For(MissingSettings);
 
-        banner.ShouldBe("");
-    }
-
-    [Fact]
-    public void ForCleanup_UnreadableSettings_NamesThePathTheReasonAndTheConsequence()
-    {
-        string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, ReadFailure));
-
-        banner.ShouldBe(
-            "WARNING: could not read ReSharper settings \"C:/repo/App.sln.DotSettings\" "
-            + "(An XML comment cannot contain '--'. Line 12, position 40.). Any cleanup profile the file "
-            + "declares was ignored, so this run may have used a broader profile than the solution "
-            + "intends.\n\n");
-    }
-
-    [Fact]
-    public void ForInspect_UnreadableSettings_SaysNothing()
-    {
-        string banner = ConfigWarningBanner.ForInspect(new ConfigWarnings(null, ReadFailure));
-
-        // jb reads the settings file itself, so inspection severities are intact. Only the
-        // cleanup-profile lookup was lost, and inspect runs no cleanup profile.
-        banner.ShouldBe("");
-    }
-
-    [Fact]
-    public void ForInspect_MissingSettingsPath_NamesTheEnvironmentVariableAndThePath()
-    {
-        string banner = ConfigWarningBanner.ForInspect(new ConfigWarnings("C:/repo/gone.DotSettings", null));
-
-        // This one does reach inspect: the severities that file was to carry were never applied.
+        // The severities and the profile that file was to carry were never applied.
         banner.ShouldBe(
             "WARNING: JB_SETTINGS_PATH is set to \"C:/repo/gone.DotSettings\" but no such file exists, so "
             + "the ReSharper settings it names were not applied to this run.\n\n");
     }
 
     [Fact]
-    public void ForCleanup_BothWarnings_EmitsOnePerLineEndingInABlankLine()
+    public void For_MissingSettingsPathHoldingALineBreak_StaysOnOneLineAndKeepsItsOuterSpaces()
     {
-        string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings("C:/repo/gone.DotSettings", ReadFailure));
+        // The variable's value is echoed as the environment gave it, and the warning also goes into a Markdown
+        // report, where a second line could read as a heading of its own. A space at either end can be part of
+        // the name, and can be why no such file exists.
+        string banner = ConfigWarningBanner.For(new ConfigWarnings(" C:/repo/gone\r\n# Heading "));
 
-        string[] lines = banner.Split('\n');
-        lines.Length.ShouldBe(4, banner); // two warnings, then the blank line separating them from the body
-        lines[0].ShouldStartWith("WARNING: JB_SETTINGS_PATH is set to");
-        lines[1].ShouldStartWith("WARNING: could not read ReSharper settings");
-        lines[2].ShouldBe("");
-        lines[3].ShouldBe("");
+        banner.ShouldBe(
+            "WARNING: JB_SETTINGS_PATH is set to \" C:/repo/gone # Heading \" but no such file exists, so "
+            + "the ReSharper settings it names were not applied to this run.\n\n");
     }
 
     [Fact]
-    public void ForCleanup_ReasonSpanningLines_IsFlattenedOntoOne()
+    public void ForUnreadSettings_AFailure_NamesTheFileAndTheReasonOnOneLine()
     {
-        // The reason is an exception message, and one with an embedded newline would make the
-        // banner's tail read as body text.
-        SettingsReadFailure failure = new("C:/repo/App.sln.DotSettings", "Access denied.\r\nRetry as admin.");
+        SettingsReadFailure failure = new("C:/repo/App\n.sln.DotSettings ", "Access denied.\r\nRetry as admin.\n");
 
-        string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, failure));
+        string banner = ConfigWarningBanner.ForUnreadSettings(failure);
 
-        banner.ShouldContain("(Access denied. Retry as admin.)");
-        banner.Split('\n').Length.ShouldBe(3, banner); // one warning line, then the blank-line separator
+        banner.ShouldBe(
+            "WARNING: This server could not read the ReSharper settings file \"C:/repo/App .sln.DotSettings \" "
+            + "(Access denied. Retry as admin.), so some or all of the settings that file declares may be missing "
+            + "from this result.\n\n");
     }
 
     [Fact]
@@ -99,7 +68,7 @@ public sealed class ConfigWarningBannerTests
         // not fit the banner-charged one. Without the deduction the total would overshoot and hand the
         // truncator the mid-chop the renderer exists to prevent.
         CleanupOutcome outcome = OutcomeWith(20, CleanupFileStatus.Unchanged);
-        string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, ReadFailure));
+        string banner = ConfigWarningBanner.For(MissingSettings);
         string full = CleanupSummaryFormatter.Format(outcome, DetailLevel.Full);
         int maxChars = banner.Length + full.Length - 1;
 
@@ -114,10 +83,10 @@ public sealed class ConfigWarningBannerTests
     public void Render_BudgetThatOnlyMinimalFits_KeepsTheBannerWhole()
     {
         // Every entry changed, so Full through Low render identically and the ladder drops
-        // straight through them to Minimal. The banner is the one thing that must not shrink with the body:
-        // the files are already rewritten, and with the wrong profile.
+        // straight through them to Minimal. The banner must not shrink with the body, because it
+        // says the run was not configured as the caller asked.
         CleanupOutcome outcome = OutcomeWith(40, CleanupFileStatus.Changed);
-        string banner = ConfigWarningBanner.ForCleanup(new ConfigWarnings(null, ReadFailure));
+        string banner = ConfigWarningBanner.For(MissingSettings);
         int maxChars = banner.Length + CleanupSummaryFormatter.Format(outcome, DetailLevel.Low).Length - 1;
 
         string result = banner + Render(outcome, ResponseTruncator.BudgetForBody(maxChars, banner));

@@ -92,7 +92,7 @@ Set these in the client config's `env` block. All are optional. The `JB_` variab
 | Variable | Default | Purpose |
 |---|---|---|
 | `JB_SOLUTION_PATH` | discovered | Solution to use when the working directory has none or several; the `solutionPath` tool argument overrides it for one call. |
-| `JB_SETTINGS_PATH` | none | A `.DotSettings` file outside the solution's own, mounted as a Custom layer above the solution's and every project's settings. |
+| `JB_SETTINGS_PATH` | none | A `.DotSettings` file, mounted as a Custom layer above the solution's and every project's settings unless it is the solution's own or the global one. |
 | `JB_CACHE_HOME` | `~/.jb-cache` | ReSharper cache directory. |
 | `JB_EXTENSIONS` | none | Semicolon-separated ReSharper plugin IDs to load. |
 | `JB_EXTENSION_SOURCE` | `jb`'s own | Custom NuGet source for those plugins. |

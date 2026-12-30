@@ -108,21 +108,46 @@ public sealed class ResharperToolsInspectTests : IDisposable
     }
 
     [Fact]
-    public async Task InspectAsync_UnreadableSettings_SaysNothingAboutIt()
+    public async Task InspectAsync_UnreadableSettings_LeadsWithAWarning()
     {
-        // The blast radii differ. jb reads that file itself (the adjacent .DotSettings is a layer it
-        // mounts on its own) and its parser accepts it, so inspection severities are unaffected; only this
-        // server's own profile lookup failed. Warning here would report a consequence that does not exist.
-        DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
+        // jb finishes a run without the settings it could not read and exits 0, so without the warning the
+        // severities in force would read as the ones the file declares. The call still runs: a cleanup that
+        // names no profile refuses on this file, and an inspection runs no profile.
+        string settings = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
         JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
         ResharperTools tools = Tools();
 
         string result = await tools.InspectAsync(cancellationToken: Ct);
 
-        // "WARNING" alone would match the severity label on an issue line, so this asserts on the
-        // banner's own wording.
-        result.ShouldNotContain("could not read ReSharper settings");
-        result.ShouldStartWith("Found 3 issue(s)");
+        // The reason between the two is an exception message, which the runtime words.
+        result.ShouldStartWith($"WARNING: This server could not read the ReSharper settings file \"{settings}\" (");
+        result.ShouldContain(
+            "), so some or all of the settings that file declares may be missing from this result.\n\nFound 3 issue(s)");
+    }
+
+    [Fact]
+    public async Task InspectAsync_MissingJbSettingsPathAndUnreadableSolutionSettings_WarnsOfBothInTheResponseAndTheReport()
+    {
+        // The report is read later without the response, and a clean one over settings that never applied would
+        // read as a clean bill of health.
+        string missing = Path.Combine(_environment.CurrentDirectory, "missing.DotSettings");
+        _environment.SetVariable("JB_SETTINGS_PATH", missing);
+        string settings = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools(_environment.CreateTempDirectory());
+
+        string result = await tools.InspectAsync(report: InspectReport.Markdown, cancellationToken: Ct);
+
+        string warnings =
+            $"WARNING: JB_SETTINGS_PATH is set to \"{missing}\" but no such file exists, so the ReSharper settings it "
+            + "names were not applied to this run.\n\n"
+            + $"WARNING: This server could not read the ReSharper settings file \"{settings}\" (";
+        const string rest = "), so some or all of the settings that file declares may be missing from this result.\n\n";
+        string document = File.ReadAllText(ShouldNameAReportFile(result));
+        result.ShouldStartWith(warnings);
+        result.ShouldContain(rest + "FULL REPORT: no issues found");
+        document.ShouldContain(" UTC\n\n" + warnings);
+        document.ShouldEndWith(rest + "No issues found.");
     }
 
     [Fact]

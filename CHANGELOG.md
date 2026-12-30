@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The results of `resharper_inspect` and `resharper_cleanup` open with a `WARNING:` when the settings file the
+  default cleanup profile is read from exists and cannot be read. `jb` can finish a run without such a file: it
+  exited 0 with none of the file's settings applied for one with merge conflict markers, a locked one and a link
+  whose target is gone, and with the entry before the cut applied for one cut short (observed 2026-12-30 with `jb`
+  2026.3.0). An inspection then reports under severities the file does not set, and nothing said so. A report file written
+  with `report=Markdown` carries the warning too, and so it does for a `JB_SETTINGS_PATH` that names no file. A
+  fault in a settings file only `jb` reads, such as a project's own `.DotSettings` that `JB_SETTINGS_PATH`
+  does not name, is not reported.
+
+### Changed
+
+- `resharper_cleanup` fails a call that passes no `profile` when the settings file it reads the default
+  profile from exists and cannot be read: a file that is locked or denied, a link whose target is gone, or XML
+  that does not parse (a `--` inside a comment is still tolerated). Such a call ran `Built-in: Full Cleanup`
+  and led its result with a warning, after the files had been rewritten with the broadest built-in profile
+  where the solution may have declared a narrower one. It fails before the cleanup starts, the error names the
+  file and the fault, and no file is touched. Repair the file, or pass `profile`. A call that passes `profile` still
+  runs, and so does `resharper_inspect`, each with the warning above. A file another process holds locked fails one call, and the
+  next call reads it again.
+
 ### Fixed
 
 - The reclaim of a deleted checkout's cache leaves alone a path on a removable volume that is not mounted.
@@ -14,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so an unplugged drive listed exactly as a deleted checkout does, and its cache was deleted 24 hours after
   its last run. A path whose first missing directory is in one of those places is kept. A mount elsewhere that
   removes its own mount point still reads as gone; `RESHARPER_MCP_CACHE_RECLAIM=off` covers it.
+- A `JB_SETTINGS_PATH` file that declares no cleanup profile no longer hides the one the solution declares.
+  `resharper_cleanup` read its default profile from the `JB_SETTINGS_PATH` file alone, so pointing the variable
+  at a file with no `SilentCleanupProfile` entry ran `Built-in: Full Cleanup` over a solution whose own
+  `.DotSettings` named a narrower profile. Where the named file declares none, the default is read from the
+  file settings resolution lands on without the variable: `{solution}.DotSettings`, else the global file.
+  `jb` applies the named file together with the solution's settings, not in place of them.
 - A `severity`, `detail` or `report` argument is read as one value name. A comma-separated list was read as a
   combination, so `severity: "Suggestion, Error"` ran at `Error` and could come back clean over a solution
   with warnings, and a signed number such as `+2` was accepted under a culture whose plus sign is not `+`.
@@ -26,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more than seven days old just before it writes a new one, whether or not that write then succeeds, so the last
   ones written stay until then, and one that will not delete stays until a later attempt. All four say when the
   delete happens, and the 1.5.0 and 1.7.1 entries below are corrected to match.
+- The setup guide and the registry manifest said every `JB_SETTINGS_PATH` file is passed to `jb` as
+  `--settings` and mounted as a Custom layer. A value that resolves to the path of the solution's own
+  `.DotSettings` or of the global settings file is not: `jb` mounts those itself, and the server adds no
+  `--settings` for them. Every other file is passed, a project's own `.csproj.DotSettings` included. Both
+  say so, and the README's row names the two exceptions.
 - The setup guide said the `High` level keeps every line number, that a solution-wide inspection lands on
   `High` by construction, and that only `off` turns off the pre-warm, the cache reclaim and the cleanup
   filter. `High` lists the first twelve line entries of a group and counts the rest, a response is rendered

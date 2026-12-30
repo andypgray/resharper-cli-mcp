@@ -55,6 +55,14 @@ internal static class ProcessRuns
             Arg.Any<Action<string>?>());
     }
 
+    /// <summary>
+    ///     Matches any run of the <c>jb</c> <paramref name="subcommand" />, the version probe not among them.
+    /// </summary>
+    public static Task<ProcessResult> AnyJbRunOf(this IProcessRunner runner, string subcommand)
+    {
+        return runner.AnyRunWith(arguments => arguments != null && JbStubs.IsRunOf(arguments, subcommand));
+    }
+
     /// <summary>Returns the argument list the run was given, read off a recorded call.</summary>
     public static IReadOnlyList<string> Arguments(this CallInfo call)
     {

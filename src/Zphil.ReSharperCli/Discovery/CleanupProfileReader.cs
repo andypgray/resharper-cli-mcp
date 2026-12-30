@@ -42,9 +42,11 @@ internal static partial class CleanupProfileReader
     /// </summary>
     /// <remarks>
     ///     The name is <see langword="null" /> when there is no settings file, no such entry, or the file
-    ///     cannot be read, the last of those carrying a <see cref="SettingsReadFailure" /> so the caller can
-    ///     report it. Never throws: an unreadable settings file must degrade to the built-in default, not fail
-    ///     the tool call.
+    ///     cannot be read, the last of those carrying a <see cref="SettingsReadFailure" />, because a profile
+    ///     that is unknown must not be taken for one that is absent. Never throws: the settings are resolved
+    ///     for every tool, and only one that runs a cleanup profile has cause to fail on the file. It can block:
+    ///     the read is synchronous and takes no cancellation token, so a settings path that names a FIFO holds
+    ///     configuration resolution, and with it every tool, until a writer opens the pipe and closes it.
     /// </remarks>
     public static DeclaredCleanupProfile Read(string? settingsPath, ILogger logger)
     {
@@ -62,9 +64,9 @@ internal static partial class CleanupProfileReader
         }
         catch (XmlException)
         {
-            // Strictness is the defect: ReSharper's own settings reader accepts files XDocument rejects, so a
-            // file jb reads happily would otherwise turn this whole feature off silently. Retry leniently
-            // rather than give up.
+            // Strictness is the defect: ReSharper's own settings reader accepts files XDocument rejects, and
+            // without the retry a file jb reads without complaint would be reported as unreadable. Retry
+            // leniently rather than give up.
             return ReadPastIllegalComments(settingsPath, logger);
         }
         catch (Exception exception) when (IsExpectedReadFailure(exception))
@@ -116,7 +118,8 @@ internal static partial class CleanupProfileReader
     /// <remarks>
     ///     The non-greedy match mirrors XML's own "the first <c>--&gt;</c> ends the comment" rule, and keeping
     ///     the line count intact keeps any parse error reported afterwards pointing at the right line of the
-    ///     real file.
+    ///     real file. The match does not know CDATA: a comment opener inside one section pairs with the next
+    ///     closer, and an element between the two, a declared profile included, goes with them unreported.
     /// </remarks>
     private static string StripComments(string text)
     {
@@ -147,7 +150,7 @@ internal static partial class CleanupProfileReader
     {
         logger.LogWarning(
             exception,
-            "Could not read the cleanup profile from \"{SettingsPath}\". Falling back to the built-in default.",
+            "Could not read the cleanup profile from \"{SettingsPath}\". A cleanup that names no profile is refused while the file cannot be read.",
             settingsPath);
 
         return new DeclaredCleanupProfile(null, new SettingsReadFailure(settingsPath, exception.Message));

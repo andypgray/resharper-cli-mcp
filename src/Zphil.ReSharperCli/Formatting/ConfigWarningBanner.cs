@@ -3,80 +3,60 @@ using Zphil.ReSharperCli.Discovery;
 namespace Zphil.ReSharperCli.Formatting;
 
 /// <summary>
-///     Renders the <see cref="ConfigWarnings" /> a tool result must lead with, or <c>""</c> when there is
-///     nothing to say.
+///     Renders the warnings a tool result must lead with when settings were dropped before the run or may have
+///     been, each <c>""</c> when there is nothing to say.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Each warning describes configuration that was silently dropped rather than an error that failed
-///         the call, which is why it cannot stay in the log: the call succeeds and looks authoritative while
-///         answering under configuration the caller did not choose.
-///     </para>
-///     <para>
-///         Each tool gets only the warnings that apply to it. A settings file this server could not parse is
-///         still read by <c>jb</c>, which mounts discovered files as layers itself and takes a custom
-///         <c>JB_SETTINGS_PATH</c> on its command line, so inspection severities are unaffected and only the
-///         cleanup profile lookup was lost. <see cref="ForInspect" /> therefore says nothing about it.
-///     </para>
+///     A warning describes configuration that was silently dropped rather than an error that failed the call,
+///     which is why it cannot stay in the log: without it, a result produced under configuration the caller
+///     did not choose looks authoritative, and an error naming a settings file the caller did not point at
+///     gives no hint of why that file was read. A settings file carries inspection severities, code style and
+///     cleanup profiles, so neither warning is specific to one tool. Each is closed by a blank line, so it reads
+///     as a preamble rather than as the first line of the result.
 /// </remarks>
 internal static class ConfigWarningBanner
 {
-    /// <summary>
-    ///     Returns the banner for <c>resharper_inspect</c>: only what affects which issues are reported.
-    /// </summary>
-    public static string ForInspect(ConfigWarnings warnings)
+    /// <summary>Returns the warning for a <c>JB_SETTINGS_PATH</c> that names no file.</summary>
+    public static string For(ConfigWarnings warnings)
     {
-        return Build(MissingSettingsWarning(warnings));
+        if (warnings.MissingSettingsPath is not { } path) return "";
+
+        return $"WARNING: JB_SETTINGS_PATH is set to \"{PathOnOneLine(path)}\" but no such file exists, so the ReSharper "
+               + "settings it names were not applied to this run.\n\n";
     }
 
-    /// <summary>
-    ///     Returns the banner for <c>resharper_cleanup</c>: everything inspect reports, plus the settings file
-    ///     this server could not read.
-    /// </summary>
+    /// <summary>Returns the warning for a settings file that was found and could not be read.</summary>
     /// <remarks>
-    ///     The caller has to know the declared profile was not the one applied, because the fallback has already
-    ///     rewritten the code that profile existed to protect.
+    ///     <c>jb</c> reads the file itself, and exits 0 without the settings it could not read (observed
+    ///     2026-12-30 with <c>jb</c> 2026.3.0, for a malformed file, a locked one and a link whose target is
+    ///     gone). The text claims less than that, because <paramref name="failure" /> is this server's read and
+    ///     not <c>jb</c>'s: <c>jb</c> applied the entries ahead of the cut in a file cut short, and may be able to
+    ///     read a file this server could not.
     /// </remarks>
-    public static string ForCleanup(ConfigWarnings warnings)
+    public static string ForUnreadSettings(SettingsReadFailure? failure)
     {
-        return Build(MissingSettingsWarning(warnings), UnreadableSettingsWarning(warnings));
-    }
+        if (failure is null) return "";
 
-    private static string? MissingSettingsWarning(ConfigWarnings warnings)
-    {
-        if (warnings.MissingSettingsPath is not { } path) return null;
-
-        return $"WARNING: JB_SETTINGS_PATH is set to \"{path}\" but no such file exists, so the ReSharper "
-               + "settings it names were not applied to this run.";
-    }
-
-    private static string? UnreadableSettingsWarning(ConfigWarnings warnings)
-    {
-        if (warnings.SettingsRead is not { } failure) return null;
-
-        return $"WARNING: could not read ReSharper settings \"{failure.Path}\" ({SingleLine(failure.Reason)}). "
-               + "Any cleanup profile the file declares was ignored, so this run may have used a broader "
-               + "profile than the solution intends.";
+        return $"WARNING: This server could not read the ReSharper settings file \"{PathOnOneLine(failure.Path)}\" "
+               + $"({SingleLine(failure.Reason)}), so some or all of the settings that file declares may be missing "
+               + "from this result.\n\n";
     }
 
     /// <summary>
-    ///     Joins the applicable warnings one per line and separates them from the body with a blank line, so
-    ///     the banner reads as a preamble rather than as the first line of the result.
-    /// </summary>
-    private static string Build(params string?[] warnings)
-    {
-        List<string?> applicable = warnings.Where(warning => warning is not null).ToList();
-        if (applicable.Count == 0) return "";
-
-        return string.Join("\n", applicable) + "\n\n";
-    }
-
-    /// <summary>
-    ///     Flattens a reason onto one line: it is an exception message, and an embedded newline would make the
-    ///     rest of it read as body text.
+    ///     Flattens a reason onto one line: it can be an exception message, and an embedded newline would make
+    ///     the rest of it read as body text.
     /// </summary>
     internal static string SingleLine(string reason)
     {
         return reason.ReplaceLineEndings(" ").Trim();
+    }
+
+    /// <summary>
+    ///     Flattens a path onto one line, as <see cref="SingleLine" /> does a reason, and keeps a space at either
+    ///     end: it can be part of the name, and without it the warning would name another file.
+    /// </summary>
+    private static string PathOnOneLine(string path)
+    {
+        return path.ReplaceLineEndings(" ");
     }
 }

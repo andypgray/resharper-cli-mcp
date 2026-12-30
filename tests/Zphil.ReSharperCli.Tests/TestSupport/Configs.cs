@@ -35,11 +35,12 @@ internal static class Configs
             settings,
             settingsIsCustomLayer,
             null,
+            null,
             cacheHome,
             extensions,
             extensionSource,
             "jb",
-            new ConfigWarnings(null, null),
+            new ConfigWarnings(null),
             jbVersion);
     }
 }

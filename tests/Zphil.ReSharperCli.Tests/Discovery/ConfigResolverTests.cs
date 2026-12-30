@@ -318,15 +318,16 @@ public sealed class ConfigResolverTests : IDisposable
     [Fact]
     public async Task ResolveAsync_SettingsDeclareProfileBehindAnIllegalComment_StillResolvesIt()
     {
-        // A comment containing `--` is illegal XML but ReSharper and jb read the file happily, so
-        // rejecting it here would turn the declared-profile feature off without a word.
+        // A comment containing `--` is illegal XML but ReSharper and jb read the file happily, so rejecting it
+        // here would record a read failure, and a cleanup that names no profile would be refused whenever its
+        // profile lookup reads this file.
         _environment.PlantSolution("App.sln");
         DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.DeclaringBehindIllegalComment("House: Keep Named Arguments"));
 
         ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
 
         config.CleanupProfile.ShouldBe("House: Keep Named Arguments");
-        config.Warnings.SettingsRead.ShouldBeNull(); // recovered, so there is nothing to report
+        config.CleanupProfileFailure.ShouldBeNull(); // recovered, so there is nothing to refuse on
     }
 
     [Fact]
@@ -347,11 +348,10 @@ public sealed class ConfigResolverTests : IDisposable
     }
 
     [Fact]
-    public async Task ResolveAsync_UnparseableSettingsFile_ResolvesNullProfileAndRecordsTheReadFailureAsAWarning()
+    public async Task ResolveAsync_UnparseableSettingsFile_ResolvesNullProfileAndRecordsTheReadFailure()
     {
-        // A settings file this server cannot parse must degrade to the built-in default, not fail
-        // every cleanup call. But the fallback to Full Cleanup rewrites the code the declared profile was
-        // protecting, so the failure has to reach the caller as well as the log.
+        // Resolution never fails on a settings file this server cannot parse: inspection reads no profile, and
+        // jb reads the file itself. The failure is carried so a cleanup that names no profile can refuse on it.
         _environment.PlantSolution("App.sln");
         DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
 
@@ -360,8 +360,8 @@ public sealed class ConfigResolverTests : IDisposable
         config.CleanupProfile.ShouldBeNull();
         config.SettingsPath.ShouldNotBeNull(); // jb reads the file itself and has its own opinion of it
         config.Warnings.ShouldNotBeNull();
-        config.Warnings.SettingsRead.ShouldNotBeNull();
-        config.Warnings.SettingsRead.Path.ShouldBe(config.SettingsPath);
+        config.CleanupProfileFailure.ShouldNotBeNull();
+        config.CleanupProfileFailure.Path.ShouldBe(config.SettingsPath);
         config.Warnings.MissingSettingsPath.ShouldBeNull();
     }
 
@@ -377,7 +377,8 @@ public sealed class ConfigResolverTests : IDisposable
 
         // The value as set, matching the log line and what the user has to go and fix.
         config.SettingsPath.ShouldBeNull();
-        config.Warnings.ShouldBe(new ConfigWarnings(missing, null));
+        config.Warnings.ShouldBe(new ConfigWarnings(missing));
+        config.CleanupProfileFailure.ShouldBeNull();
     }
 
     [Fact]
@@ -407,7 +408,62 @@ public sealed class ConfigResolverTests : IDisposable
         ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
 
         // The ordinary case must stay silent; a banner on every call would train an agent to skip it.
-        config.Warnings.ShouldBe(new ConfigWarnings(null, null));
+        config.Warnings.ShouldBe(new ConfigWarnings(null));
+        config.CleanupProfileFailure.ShouldBeNull();
+    }
+
+    // The default profile's lookup below a JB_SETTINGS_PATH file. A file is "none" (well formed, declaring no
+    // profile), "broken" (past parsing), or the profile name it declares; null is no file; an env of "adjacent"
+    // points the variable at the solution's own settings file.
+    [Theory]
+    [InlineData("none", "House: Keep Named Arguments", null, "House: Keep Named Arguments", null)]
+    [InlineData("Env: Narrow", "House: Keep Named Arguments", null, "Env: Narrow", null)]
+    [InlineData("broken", "House: Keep Named Arguments", null, null, "env")]
+    [InlineData("none", "broken", null, null, "adjacent")]
+    [InlineData("none", null, "House: Keep Named Arguments", "House: Keep Named Arguments", null)]
+    [InlineData("none", "none", "House: Keep Named Arguments", null, null)]
+    [InlineData("adjacent", "none", "House: Keep Named Arguments", null, null)]
+    [InlineData("none", null, null, null, null)]
+    public async Task ResolveAsync_JbSettingsPathFile_DefersToTheDiscoveredFileOnlyForAProfileItDoesNotDeclare(
+        string env,
+        string? adjacent,
+        string? shared,
+        string? expectedProfile,
+        string? expectedFailureAt)
+    {
+        _environment.PlantSolution("App.sln");
+        string? adjacentPath = adjacent is null
+            ? null
+            : DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, SettingsContent(adjacent));
+        if (shared is not null) WriteSharedGlobalSettings(SettingsContent(shared));
+        string envPath = env == "adjacent"
+            ? adjacentPath.ShouldNotBeNull()
+            : SolutionFiles.Plant(_environment.CreateTempDirectory(), "Custom.DotSettings", SettingsContent(env));
+        _environment.SetVariable("JB_SETTINGS_PATH", envPath);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        // The file jb is handed never moves: only the profile lookup reads further.
+        config.SettingsPath.ShouldBe(envPath);
+        config.CleanupProfile.ShouldBe(expectedProfile);
+        string? expectedFailurePath = expectedFailureAt switch
+        {
+            "env" => envPath,
+            "adjacent" => adjacentPath,
+            _ => null
+        };
+        string? failurePath = config.CleanupProfileFailure?.Path;
+        failurePath.ShouldBe(expectedFailurePath);
+    }
+
+    private static string SettingsContent(string kind)
+    {
+        return kind switch
+        {
+            "none" => DotSettingsFixtures.SettingSeverity("RedundantCast", "DO_NOT_SHOW"),
+            "broken" => DotSettingsFixtures.Unparseable(),
+            _ => DotSettingsFixtures.Declaring(kind)
+        };
     }
 
     // A solution filter: jb mounts the settings of the solution the filter names, never a file beside the
@@ -653,11 +709,11 @@ public sealed class ConfigResolverTests : IDisposable
         return SolutionFiles.Plant(directory, "App.slnf", $$"""{ "solution": { "path": {{escaped}}, "projects": [] } }""");
     }
 
-    private string WriteSharedGlobalSettings()
+    private string WriteSharedGlobalSettings(string content = "")
     {
         string sharedSettings = Path.Combine(ExpectedSharedSettingsDirectory(), "GlobalSettingsStorage.DotSettings");
         Directory.CreateDirectory(Path.GetDirectoryName(sharedSettings)!);
-        File.WriteAllText(sharedSettings, string.Empty);
+        File.WriteAllText(sharedSettings, content);
         return sharedSettings;
     }
 

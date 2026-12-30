@@ -120,6 +120,16 @@ public sealed class InspectReportDocumentTests
     }
 
     [Fact]
+    public void Compose_ASettingsWarning_SitsBetweenTheHeaderAndTheListing()
+    {
+        const string warning = "WARNING: the settings were not read.\n\n";
+
+        string document = InspectReportDocument.Compose(FullListing, "/repo/App.slnx", "WARNING", ["src/A.cs"], [], GeneratedAt, warning);
+
+        document.ShouldBe(HeaderUpToSeverity + "- Scope: src/A.cs\n" + HeaderFromTimestamp + warning + FullListing);
+    }
+
+    [Fact]
     public void Compose_AMissingEntryOutsideTheScope_IsListedNowhere()
     {
         // The two lines divide the scope between them, so neither can name what was not asked for.

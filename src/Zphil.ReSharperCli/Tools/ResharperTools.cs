@@ -142,11 +142,15 @@ internal sealed class ResharperTools(
             return full ??= IssueMarkdownFormatter.Format(issues, DetailLevel.Full);
         }
 
-        InspectReportOutcome? written = WriteReport(report, RenderFull, config, severity, scope, missingScope);
+        string settingsWarning = ConfigWarningBanner.For(config.Warnings)
+                                 + ConfigWarningBanner.ForUnreadSettings(config.CleanupProfileFailure);
+
+        InspectReportOutcome? written = WriteReport(
+            report, RenderFull, config, severity, scope, missingScope, settingsWarning);
 
         // Concatenated in reading order, from what was dropped before the run to where the full listing went.
         // Each can be empty.
-        string banner = ConfigWarningBanner.ForInspect(config.Warnings)
+        string banner = settingsWarning
                         + InspectScopeNote.For(missingScope, scope?.Count ?? 0, config.SolutionDirectory)
                         + CompilationErrorNote.For(issues, config.CacheHome, config.JbVersion)
                         + InspectReportNote.For(written, issues.Count);
@@ -199,7 +203,8 @@ internal sealed class ResharperTools(
         ResolvedConfig config,
         InspectSeverity severity,
         IReadOnlyList<string>? scope,
-        IReadOnlyList<string> missingScope)
+        IReadOnlyList<string> missingScope,
+        string settingsWarning)
     {
         if (report == InspectReport.None) return null;
 
@@ -209,7 +214,8 @@ internal sealed class ResharperTools(
             severity.ToJbToken(),
             scope,
             missingScope,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            settingsWarning);
 
         return reportWriter.WriteMarkdown(document, config.SolutionPath);
     }
@@ -259,10 +265,13 @@ internal sealed class ResharperTools(
         CleanupOutcome outcome = await cleanupService.RunAsync(
             config, paths, profile, cancellationToken, onProgress);
 
+        string banner = ConfigWarningBanner.For(config.Warnings)
+                        + ConfigWarningBanner.ForUnreadSettings(config.CleanupProfileFailure);
+
         // No detail parameter here, though the plumbing is shared: what this ladder reduces is a status
         // line per file, over the list the caller supplied and can therefore already shorten itself.
         return RenderWithBanner(
-            ConfigWarningBanner.ForCleanup(config.Warnings),
+            banner,
             outcome,
             CleanupSummaryFormatter.Format,
             CleanupSummaryFormatter.DescribeReduction);

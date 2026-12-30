@@ -128,6 +128,9 @@ public sealed class ResharperResourcesTests
 
         text.ShouldContain(ResharperResources.ConfigurationGuideUri); // the onward cross-link
 
+        text.ShouldContain("adds no `--settings`"); // the two JB_SETTINGS_PATH values that are not a Custom layer
+        text.ShouldContain("including one `jb` also finds itself"); // a project's own file is not one of the two
+
         // The log section, which is the only place the level policy is stated for a reader: that raising to
         // Information buys the cache story, and that the frameworks are held down so it is findable.
         text.ShouldContain("held at `Warning`");

@@ -544,9 +544,9 @@ internal sealed class JbRunner(
     /// <remarks>
     ///     Every subcommand must pass identical configuration to open the same cache generation, so the options
     ///     are appended here once. The optional values are null-or-meaningful by <c>ConfigResolver</c>'s
-    ///     contract, so presence is a null check, except <c>--settings</c>, which is present only for a file
-    ///     <c>jb</c> cannot discover itself: it mounts a Custom layer above the whole stack, so passing a
-    ///     discovered file would demote every project's own <c>.csproj.DotSettings</c> rather than change nothing.
+    ///     contract, so presence is a null check, except <c>--settings</c>, which is left out for the
+    ///     solution's own settings file and the global one: it mounts a Custom layer above the whole stack, so
+    ///     passing either would demote every project's own <c>.csproj.DotSettings</c> rather than change nothing.
     /// </remarks>
     internal static void AppendConfigArguments(List<string> arguments, ResolvedConfig config)
     {

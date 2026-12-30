@@ -12,8 +12,7 @@ namespace Zphil.ReSharperCli.Tests.Discovery;
 ///     what it reports when it cannot.
 /// </summary>
 /// <remarks>
-///     A file <c>jb</c> reads without complaint but the XML spec rejects must not turn the declared-profile
-///     feature off.
+///     A file <c>jb</c> reads without complaint but the XML spec rejects must still yield the profile it declares.
 /// </remarks>
 public sealed class CleanupProfileReaderTests : IDisposable
 {
@@ -39,15 +38,15 @@ public sealed class CleanupProfileReaderTests : IDisposable
     public void Read_IllegalDoubleHyphenInsideAComment_StillReturnsTheDeclaredName()
     {
         // `--` inside a comment is illegal XML, .NET has no lenient mode for it
-        // (XmlReaderSettings.CheckCharacters = false does not relax the rule), and ReSharper reads such a file
-        // happily. Rejecting it here would silently apply Full Cleanup instead of the profile the repo
-        // declared, which is the rewrite that profile was defined to prevent.
+        // (XmlReaderSettings.CheckCharacters = false does not relax the rule), and ReSharper and jb read such a
+        // file happily. Rejecting it here would record a read failure, and a cleanup that names no profile would
+        // be refused whenever its profile lookup reads this file.
         string path = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.DeclaringBehindIllegalComment("House: Keep Named Arguments"));
 
         DeclaredCleanupProfile declared = CleanupProfileReader.Read(path, NullLogger.Instance);
 
         declared.Name.ShouldBe("House: Keep Named Arguments");
-        declared.Failure.ShouldBeNull(); // recovered, so there is nothing to warn the caller about
+        declared.Failure.ShouldBeNull(); // recovered, so there is nothing to refuse on
     }
 
     [Fact]
@@ -103,8 +102,8 @@ public sealed class CleanupProfileReaderTests : IDisposable
     [Fact]
     public void Read_SettingsWithoutTheEntry_ReturnsNeitherNameNorFailure()
     {
-        // A settings file that tunes something else entirely. "Declares nothing" is not a failure,
-        // and must not produce a warning: it is the ordinary case for most repos.
+        // A settings file that tunes something else entirely is ordinary and must produce no warning. Reporting
+        // it as a failure would also refuse a cleanup that names no profile.
         string path = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.SettingSeverity("RedundantCast", "DO_NOT_SHOW"));
 
         DeclaredCleanupProfile declared = CleanupProfileReader.Read(path, NullLogger.Instance);

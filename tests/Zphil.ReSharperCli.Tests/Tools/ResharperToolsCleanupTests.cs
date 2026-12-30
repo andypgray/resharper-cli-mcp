@@ -206,10 +206,34 @@ public sealed class ResharperToolsCleanupTests : IDisposable
     }
 
     [Fact]
+    public async Task CleanupAsync_JbSettingsPathFileDeclaresNoProfile_RunsTheProfileTheSolutionDeclares()
+    {
+        // jb applies the JB_SETTINGS_PATH file together with the solution's settings, not in place of them, so
+        // a named file that declares no profile leaves the solution's declared one in force. Without the fall
+        // back this call runs Full Cleanup over code the declared profile protects.
+        DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Declaring("House: Keep Named Arguments"));
+        string custom = SolutionFiles.Plant(
+            _environment.CreateTempDirectory(), "Custom.DotSettings", DotSettingsFixtures.SettingSeverity("RedundantCast", "DO_NOT_SHOW"));
+        _environment.SetVariable("JB_SETTINGS_PATH", custom);
+        SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        string result = await tools.CleanupAsync(["src/A.cs"], cancellationToken: Ct);
+
+        result.ShouldStartWith("Cleanup completed with profile \"House: Keep Named Arguments\".");
+        cleanupArguments.ShouldNotBeNull();
+        cleanupArguments.ShouldContain("--profile=House: Keep Named Arguments");
+        // jb is still given the named file: only the profile lookup read past it.
+        cleanupArguments.ShouldContain($"--settings={custom}");
+    }
+
+    [Fact]
     public async Task CleanupAsync_SettingsDeclareProfileBehindAnIllegalComment_AppliesItAndSaysNothing()
     {
-        // End to end: `--` inside a comment is illegal XML, so without the lenient retry this file
-        // resolves no profile at all and silently cleans up with Full Cleanup instead.
+        // End to end: `--` inside a comment is illegal XML, so without the lenient retry this file reads as
+        // unreadable and a call that names no profile is refused, though jb itself reads the file.
         DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.DeclaringBehindIllegalComment("House: Keep Named Arguments"));
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
         List<string>? cleanupArguments = null;
@@ -226,28 +250,120 @@ public sealed class ResharperToolsCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task CleanupAsync_UnreadableSettings_LeadsWithAWarningBeforeTheSummary()
+    public async Task CleanupAsync_UnreadableSettingsAndNoProfile_RefusesBeforeTheCleanupRuns()
     {
-        // The destructive case. The files are already rewritten by the time this is rendered, and
-        // they were rewritten with a broader profile than the solution declares, so the result has to say so
-        // rather than leaving it in a log nobody reads.
-        DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
+        // The profile the file declares is unknown, and Full Cleanup could rewrite the code a declared profile
+        // exists to protect, so the call fails while every file is still as the caller left it.
+        string settings = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = Tools();
 
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.CleanupAsync(["src/A.cs"], cancellationToken: Ct));
+
+        exception.Message.ShouldStartWith($"Could not read the ReSharper settings file \"{settings}\" (");
+        exception.Message.ShouldEndWith(
+            "), so the cleanup profile it may declare is unknown. No file was cleaned up. Repair the file, or "
+            + "pass the profile argument to name the profile to run.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_MissingJbSettingsPathAndAnUnreadableNextFile_RefusesLedByTheMissingPathWarning()
+    {
+        // The refusal names the file resolution fell through to, which the caller did not name. Without the
+        // warning ahead of it, nothing says why that file was read rather than the one JB_SETTINGS_PATH names.
+        string missing = Path.Combine(_environment.CurrentDirectory, "missing.DotSettings");
+        _environment.SetVariable("JB_SETTINGS_PATH", missing);
+        string settings = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
+        SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.CleanupAsync(["src/A.cs"], cancellationToken: Ct));
+
+        exception.Message.ShouldStartWith(
+            $"WARNING: JB_SETTINGS_PATH is set to \"{missing}\" but no such file exists, so the ReSharper settings it "
+            + "names were not applied to this run.\n\n"
+            + $"Could not read the ReSharper settings file \"{settings}\" (");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_SettingsFileLockedThenReleased_RefusesThenRunsTheDeclaredProfile()
+    {
+        // A lock another process holds is a read failure like any other, and it lasts only as long as the lock:
+        // nothing caches the failure, so the call after the release reads the file again.
+        string settings = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Declaring("House: Keep Named Arguments"));
+        SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        UserErrorException refusal;
+        await using (new FileStream(settings, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            refusal = await Should.ThrowAsync<UserErrorException>(() => tools.CleanupAsync(["src/A.cs"], cancellationToken: Ct));
+        }
+
+        List<string>? argumentsWhileLocked = cleanupArguments;
         string result = await tools.CleanupAsync(["src/A.cs"], cancellationToken: Ct);
 
-        result.ShouldStartWith("WARNING: could not read ReSharper settings ");
-        result.ShouldContain("may have used a broader profile than the solution intends.");
-        result.ShouldContain("Cleanup completed with profile \"Built-in: Full Cleanup\".");
+        refusal.Message.ShouldStartWith($"Could not read the ReSharper settings file \"{settings}\" (");
+        argumentsWhileLocked.ShouldBeNull(); // no cleanupcode run while the file was locked
+        result.ShouldStartWith("Cleanup completed with profile \"House: Keep Named Arguments\".");
+        cleanupArguments.ShouldNotBeNull();
+        cleanupArguments.ShouldContain("--profile=House: Keep Named Arguments");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_UnreadableSettingsAndAProfilePassed_RunsWithItAndLeadsWithAWarning()
+    {
+        // The caller chose the profile, so the profile the unreadable file may declare does not matter. The code
+        // style it declares does: jb rewrites the files without what it could not read, and exits 0.
+        string settings = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
+        SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        string result = await tools.CleanupAsync(["src/A.cs"], "Built-in: Reformat Code", cancellationToken: Ct);
+
+        // The reason between the two is an exception message, which the runtime words.
+        result.ShouldStartWith($"WARNING: This server could not read the ReSharper settings file \"{settings}\" (");
+        result.ShouldEndWith(
+            "), so some or all of the settings that file declares may be missing from this result.\n\n"
+            + "Cleanup completed with profile \"Built-in: Reformat Code\". 0 of 1 file(s) changed on disk:\n"
+            + "  - src/A.cs (unchanged)");
+        cleanupArguments.ShouldNotBeNull();
+        cleanupArguments.ShouldContain("--profile=Built-in: Reformat Code");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_JbSettingsPathIsADanglingLinkAndNoProfile_RefusesRatherThanFallingBack()
+    {
+        // A link whose target is gone is a settings file that was found and cannot be read. The solution's own
+        // settings declare a profile, and the call must not reach past the unreadable file for it.
+        DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Declaring("House: Keep Named Arguments"));
+        string linkDirectory = _environment.CreateTempDirectory();
+        string link = Path.Combine(linkDirectory, "Linked.DotSettings");
+        CreateDanglingLinkOrSkip(link, Path.Combine(linkDirectory, "gone.DotSettings"));
+        _environment.SetVariable("JB_SETTINGS_PATH", link);
+        SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.CleanupAsync(["src/A.cs"], cancellationToken: Ct));
+
+        exception.Message.ShouldStartWith($"Could not read the ReSharper settings file \"{link}\" (");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
     }
 
     [Fact]
     public async Task CleanupAsync_JbSettingsPathNamesAMissingFile_LeadsWithTheSameWarning()
     {
-        // Unlike an unreadable settings file, which costs only the cleanup profile, this failure drops
-        // both configuration axes, so inspect reports it too.
+        // A missing JB_SETTINGS_PATH file refuses nothing: the settings it names reach neither axis, so the
+        // call runs under the next settings source and the result has to say so, as inspect's does.
         string missing = Path.Combine(_environment.CurrentDirectory, "missing.DotSettings");
         _environment.SetVariable("JB_SETTINGS_PATH", missing);
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
@@ -261,22 +377,25 @@ public sealed class ResharperToolsCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task CleanupAsync_UnreadableSettingsAndASqueezedBudget_KeepsTheWarningAndStaysWithinBudget()
+    public async Task CleanupAsync_MissingSettingsPathAndASqueezedBudget_KeepsTheWarningAndStaysWithinBudget()
     {
         // The wiring the banner depends on: it is charged to the output budget before the body is
         // rendered, so the body reduces around it instead of the pair overflowing into the truncator. A
-        // 400-token client budget is 1,000 characters, and 20 files do not list in full inside what is left.
+        // 400-token client budget is 1,000 characters. These files list in full inside it when nothing leads
+        // the result, which the first call shows, so the reduction in the second is the banner's charge.
         _environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "400");
-        DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Unparseable());
-        string[] files = [.. Enumerable.Range(0, 20).Select(i => $"src/very/long/path/to/File{i:D3}.cs")];
+        string[] files = [.. Enumerable.Range(0, 18).Select(i => $"src/very/long/path/to/File{i:D3}.cs")];
         foreach (string file in files) SolutionFiles.Plant(_environment.CurrentDirectory, file);
 
         JbStubs.AnswerAsHealthyJb(_processRunner);
         ResharperTools tools = Tools();
+        string unbannered = await tools.CleanupAsync(files, cancellationToken: Ct);
+        _environment.SetVariable("JB_SETTINGS_PATH", Path.Combine(_environment.CurrentDirectory, "missing.DotSettings"));
 
         string result = await tools.CleanupAsync(files, cancellationToken: Ct);
 
-        result.ShouldStartWith("WARNING: could not read ReSharper settings ");
+        unbannered.ShouldNotContain("--- DETAIL REDUCED ---"); // precondition: only the banner pushes it over
+        result.ShouldStartWith("WARNING: JB_SETTINGS_PATH is set to ");
         result.ShouldContain("--- DETAIL REDUCED ---"); // the body had to reduce
         result.Length.ShouldBeLessThanOrEqualTo(1_000); // banner included, so the truncator never bites
     }
@@ -329,5 +448,21 @@ public sealed class ResharperToolsCleanupTests : IDisposable
                     ? JbStubs.VersionProbeAnswer
                     : new ProcessResult(exitCode, string.Empty, standardError);
             });
+    }
+
+    /// <summary>
+    ///     Creates a symbolic link at <paramref name="link" /> to a file that does not exist, or skips the test
+    ///     where this account may not create one.
+    /// </summary>
+    private static void CreateDanglingLinkOrSkip(string link, string missingTarget)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, missingTarget);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip($"This account may not create a symbolic link: {exception.Message}");
+        }
     }
 }

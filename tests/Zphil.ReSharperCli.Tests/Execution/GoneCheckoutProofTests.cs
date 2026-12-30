@@ -1,6 +1,3 @@
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Shouldly;
 using Xunit;
 using Zphil.ReSharperCli.Execution;
@@ -225,7 +222,7 @@ public sealed class GoneCheckoutProofTests : IDisposable
             !OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess,
             "A privileged process lists a directory whatever its mode.");
         Directory.CreateDirectory(Path.Combine(_parent, "repo", "kept"));
-        using IDisposable unlistable = DenyListing(_parent);
+        using IDisposable unlistable = DeniedAccess.ToListing(_parent);
 
         Evaluate(Path.Combine(_parent, "repo", "gone", "App.sln")).ShouldBe(GoneCheckoutVerdict.AncestorUnreadable);
     }
@@ -238,7 +235,7 @@ public sealed class GoneCheckoutProofTests : IDisposable
         Assert.SkipWhen(
             !OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess,
             "A privileged process lists a directory whatever its mode.");
-        using IDisposable unlistable = DenyListing(_parent);
+        using IDisposable unlistable = DeniedAccess.ToListing(_parent);
 
         Evaluate(Path.Combine(_parent, "gone", "App.sln")).ShouldBe(GoneCheckoutVerdict.AncestorUnreadable);
     }
@@ -256,14 +253,105 @@ public sealed class GoneCheckoutProofTests : IDisposable
         Evaluate($@"{unmounted}:\gone\App.sln").ShouldBe(GoneCheckoutVerdict.NoSurvivingAncestor);
     }
 
+    [Theory]
+    // A macOS volume mounted at /Volumes/<name>, the checkout inside it.
+    [InlineData(1, "other", "usb/repo/App.sln")]
+    // The same volume with the solution at its top.
+    [InlineData(1, "other", "usb/App.sln")]
+    // A Linux desktop's /run/media/<user>/<label>, another volume of the same user mounted beside it.
+    [InlineData(2, "user/other", "user/usb/repo/App.sln")]
+    // The same layout with the user's directory gone too, only another user's volume mounted.
+    [InlineData(2, "other", "user/usb/repo/App.sln")]
+    public void Evaluate_FirstMissingDirectoryIsWhereAVolumeMounts_DeclinesAsNotMounted(
+        int mountDepth,
+        string present,
+        string solution)
+    {
+        string volumes = Path.Combine(_parent, "volumes");
+        Directory.CreateDirectory(Under(volumes, present));
+
+        Evaluate(Under(volumes, solution), volumeRoots: [new VolumeRoot(volumes, mountDepth)])
+            .ShouldBe(GoneCheckoutVerdict.VolumeNotMounted);
+    }
+
+    [Fact]
+    public void Evaluate_VolumeRootItselfMissing_DeclinesAsNotMounted()
+    {
+        string volumes = Path.Combine(_parent, "run", "media");
+
+        Evaluate(Under(volumes, "user/usb/repo/App.sln"), volumeRoots: [new VolumeRoot(volumes, 2)])
+            .ShouldBe(GoneCheckoutVerdict.VolumeNotMounted);
+    }
+
+    [Fact]
+    public void Evaluate_VolumeRootSpelledInAnotherCase_StillDeclines()
+    {
+        Directory.CreateDirectory(Under(_parent, "volumes/other"));
+
+        Evaluate(Under(_parent, "volumes/usb/repo/App.sln"), volumeRoots: [new VolumeRoot(Path.Combine(_parent, "VOLUMES"), 1)])
+            .ShouldBe(GoneCheckoutVerdict.VolumeNotMounted);
+    }
+
+    [Fact]
+    public void Evaluate_DirectoryMissingBelowAMountedVolume_IsGone()
+    {
+        // The volume is there and lists something else: the checkout inside it was deleted.
+        string volumes = Path.Combine(_parent, "volumes");
+        Directory.CreateDirectory(Under(volumes, "usb/other"));
+
+        Evaluate(Under(volumes, "usb/repo/App.sln"), volumeRoots: [new VolumeRoot(volumes, 1)])
+            .ShouldBe(GoneCheckoutVerdict.Gone);
+    }
+
+    [Fact]
+    public void Evaluate_PathOutsideEveryVolumeRoot_IsGone()
+    {
+        string volumes = Path.Combine(_parent, "volumes");
+
+        Evaluate(Path.Combine(_parent, "gone", "App.sln"), volumeRoots: [new VolumeRoot(volumes, 1)])
+            .ShouldBe(GoneCheckoutVerdict.Gone);
+    }
+
+    [Fact]
+    public void VolumeRoots_NameWhereRemovableVolumesMount()
+    {
+        GoneCheckoutProof.VolumeRoots.ShouldBe(
+            [new VolumeRoot("/Volumes", 1), new VolumeRoot("/media", 2), new VolumeRoot("/run/media", 2)]);
+    }
+
+    [Fact]
+    public void Evaluate_OffWindows_PathUnderAVolumeRootOfThisSystem_DeclinesWithNoRootsPassed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "No fully qualified Windows path sits under a directory in VolumeRoots.");
+        string volumeRoot = OperatingSystem.IsMacOS() ? "/Volumes" : "/run/media";
+        string nearest = Directory.Exists(volumeRoot) ? volumeRoot : Path.GetDirectoryName(volumeRoot)!;
+        Assert.SkipUnless(
+            Directory.EnumerateFileSystemEntries(nearest).Any(),
+            $"{nearest} lists nothing here, which declines as an empty ancestor before the volume roots are read.");
+        string solutionPath = Path.Combine(
+            volumeRoot, Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), "repo", "App.sln");
+
+        Evaluate(solutionPath).ShouldBe(GoneCheckoutVerdict.VolumeNotMounted);
+    }
+
     /// <summary>
-    ///     Evaluates the proof for a marker that is this path's own and old enough, so the verdict turns on the
-    ///     path and the filesystem alone.
+    ///     Evaluates the proof for a marker that is this path's own, and old enough where
+    ///     <paramref name="markerAge" /> gives no age, so the verdict turns on the path, the filesystem and
+    ///     <paramref name="volumeRoots" />.
     /// </summary>
-    private GoneCheckoutVerdict Evaluate(string solutionPath, TimeSpan? markerAge = null)
+    private GoneCheckoutVerdict Evaluate(
+        string solutionPath,
+        TimeSpan? markerAge = null,
+        IReadOnlyList<VolumeRoot>? volumeRoots = null)
     {
         string key = JbSidecar.ComputeKey(solutionPath, _cacheHome);
-        return GoneCheckoutProof.Evaluate(solutionPath, key, _cacheHome, markerAge ?? Aged);
+        return GoneCheckoutProof.Evaluate(solutionPath, key, _cacheHome, markerAge ?? Aged, volumeRoots);
+    }
+
+    /// <summary>Resolves a slash-separated <paramref name="relative" /> path below <paramref name="root" />.</summary>
+    private static string Under(string root, string relative)
+    {
+        return Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
     }
 
     /// <summary>
@@ -274,60 +362,5 @@ public sealed class GoneCheckoutProofTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(directory, "case-probe"));
         return !Directory.Exists(Path.Combine(directory, "CASE-PROBE"));
-    }
-
-    /// <summary>
-    ///     Makes <paramref name="directory" /> impossible for this process to list until the returned handle is
-    ///     disposed, leaving it there to stat.
-    /// </summary>
-    private static IDisposable DenyListing(string directory)
-    {
-        return OperatingSystem.IsWindows() ? new DeniedListing(directory) : new UnreadableMode(directory);
-    }
-
-    /// <summary>Denies this user the right to list a directory, and removes exactly that rule again.</summary>
-    [SupportedOSPlatform("windows")]
-    private sealed class DeniedListing : IDisposable
-    {
-        private readonly FileSystemAccessRule _deny;
-        private readonly DirectoryInfo _directory;
-
-        public DeniedListing(string directory)
-        {
-            _directory = new DirectoryInfo(directory);
-            _deny = new FileSystemAccessRule(
-                WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
-
-            DirectorySecurity security = _directory.GetAccessControl();
-            security.AddAccessRule(_deny);
-            _directory.SetAccessControl(security);
-        }
-
-        public void Dispose()
-        {
-            DirectorySecurity security = _directory.GetAccessControl();
-            security.RemoveAccessRuleSpecific(_deny);
-            _directory.SetAccessControl(security);
-        }
-    }
-
-    /// <summary>Strips every permission from a directory, and puts back the mode that was there.</summary>
-    [UnsupportedOSPlatform("windows")]
-    private sealed class UnreadableMode : IDisposable
-    {
-        private readonly string _directory;
-        private readonly UnixFileMode _original;
-
-        public UnreadableMode(string directory)
-        {
-            _directory = directory;
-            _original = File.GetUnixFileMode(directory);
-            File.SetUnixFileMode(directory, UnixFileMode.None);
-        }
-
-        public void Dispose()
-        {
-            File.SetUnixFileMode(_directory, _original);
-        }
     }
 }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The reclaim of a deleted checkout's cache leaves alone a path on a removable volume that is not mounted.
+  macOS removes `/Volumes/<name>` on unmount and Linux removes the mount point under `/media` or `/run/media`,
+  so an unplugged drive listed exactly as a deleted checkout does, and its cache was deleted 24 hours after
+  its last run. A path whose first missing directory is in one of those places is kept. A mount elsewhere that
+  removes its own mount point still reads as gone; `RESHARPER_MCP_CACHE_RECLAIM=off` covers it.
+
 ## [1.9.0] - 2026-12-14
 
 ### Added

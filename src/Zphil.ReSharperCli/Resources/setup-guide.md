@@ -315,12 +315,20 @@ and never from a failed lookup. A checkout counts as gone only when all of this 
   directory: `jb` hashes the lower-cased path, so on a case-sensitive filesystem a live checkout under
   `/src/Repo` shares a cache with a deleted one under `/src/repo`. Every directory on the way, under every
   spelling, has to be listable;
+- the first missing directory is not where a removable volume mounts: one level below `/Volumes`, or one or
+  two below `/media` or `/run/media`, where an unmount removes the mount point itself. Those three directories
+  count too when one of them is the missing one;
 - the last successful run against that path was at least 24 hours ago.
 
-A drive that is not mounted leaves no surviving directory, or an empty mount point, so its caches are left
-alone. A solution file missing from a directory that is still there is a moved or renamed solution, and is
-left alone too. The whole check is made again while holding that path's queue lock, immediately before
-anything is deleted, and a path whose lock a run holds is skipped rather than waited for.
+An unmounted drive that leaves no surviving directory, an empty mount point, or a missing directory in one
+of those three places has its caches left alone. Any other mount that removes its own mount point when it
+goes, such as an automounted network share, reads as a deleted checkout once the 24 hours are up: its cache is
+deleted, and the next run against it starts cold or seeded. Set `RESHARPER_MCP_CACHE_RECLAIM=off` where
+checkouts live on one. The same rule keeps the cache of a checkout deleted from those levels of a mounted
+volume, and `resharper_reset_cache` with its old path drops it. A solution file missing from a directory that
+is still there is a moved or renamed solution, and is left alone too. The whole check is made again while
+holding that path's queue lock, immediately before anything is deleted, and a path whose lock a run holds is
+skipped rather than waited for.
 
 Like the pre-warm, the reclaim is speculative: it does not start while a tool call is in flight, and a call
 arriving part way stops it before the next generation. Whatever it did not finish — a generation that would

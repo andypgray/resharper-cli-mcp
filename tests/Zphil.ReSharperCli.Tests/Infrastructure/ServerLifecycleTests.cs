@@ -61,6 +61,18 @@ public sealed class ServerLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task StartAsync_NoCacheHomeToResolve_StartsAndSaysSo()
+    {
+        // Every call that needs the cache is refused, and a server that will not start says less than one
+        // whose startup line names the cause.
+        _environment.HomeDirectory = string.Empty;
+
+        await Lifecycle().StartAsync(Ct);
+
+        _logs.ShouldHaveSingleLineWith("CacheHome").Property("CacheHome").ShouldBe("none (no home directory, JB_CACHE_HOME unset)");
+    }
+
+    [Fact]
     public async Task StartAsync_ReportsTheOrphanGuardThisPlatformActuallyGot()
     {
         // Asserted against the lifetime the fingerprint was built over rather than a literal, since

@@ -616,6 +616,44 @@ public sealed class CacheWarmerTests : IDisposable
         _logs.Warnings.ShouldHaveSingleItem().Exception.ShouldBeOfType<ArgumentException>();
     }
 
+    [Fact]
+    public async Task Start_NoCacheHomeToResolve_SkipsTheReclaimAtDebug()
+    {
+        // The pre-warm is off so that the pass is the reclaim step alone.
+        _environment.SetVariable(CacheWarmer.EnableVariable, "off");
+        _environment.SetVariable("JB_CACHE_HOME", null);
+        _environment.HomeDirectory = string.Empty;
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        LogEntry skipped = _logs.ShouldHaveSingleLineWith("CacheHome");
+        skipped.Category.ShouldBe(typeof(CacheWarmer).FullName);
+        skipped.Level.ShouldBe(LogLevel.Debug);
+        skipped.Property("CacheHome").ShouldBe("none (no home directory, JB_CACHE_HOME unset)");
+        warmer.Outcome.ShouldBe(WarmUpOutcome.Disabled);
+        _logs.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Start_NoCacheHomeToResolve_ReportsNoTargetSilently()
+    {
+        // The pre-warm is on, with a jb and a solution to be found, so the cache home is all that is missing.
+        _environment.SetVariable("JB_CACHE_HOME", null);
+        _environment.HomeDirectory = string.Empty;
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        // No analysis ran, and the one version probe says the pass got as far as finding a jb.
+        _probe.Runs.ShouldBeEmpty();
+        _probe.Calls.ShouldBe(1);
+        warmer.Outcome.ShouldBe(WarmUpOutcome.NoTarget);
+        _logs.Warnings.ShouldBeEmpty();
+    }
+
     /// <summary>
     ///     The pre-warm records how it ended, at <see cref="LogLevel.Information" />, pairing with the
     ///     <c>Information</c> start it already wrote.

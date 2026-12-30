@@ -71,6 +71,13 @@ internal sealed record ResolvedConfig(
 /// </remarks>
 internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environment, ILogger<ConfigResolver> logger)
 {
+    /// <summary>What a log line reports as the cache home where <see cref="ResolveCacheHome" /> finds none.</summary>
+    internal const string NoCacheHome = "none (no home directory, JB_CACHE_HOME unset)";
+
+    private const string NoCacheHomeMessage =
+        "No home directory found, so the ReSharper cache has no default location.\n"
+        + "Set the JB_CACHE_HOME environment variable to the directory the cache should use.";
+
     public Task<ResolvedConfig> ResolveAsync(string? solutionPathOverride, CancellationToken cancellationToken)
     {
         return ResolveAsync(solutionPathOverride, false, cancellationToken);
@@ -108,6 +115,7 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
             : solution.Path;
         SettingsResolution settings = ResolveSettingsPath(settingsAnchor);
         DeclaredCleanupProfile declaredProfile = ReadDeclaredProfile(settings);
+        string cacheHome = ResolveCacheHome() ?? throw new UserErrorException(NoCacheHomeMessage);
 
         ResolvedConfig config = new(
             solution.Path,
@@ -115,7 +123,7 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
             settings.IsCustomLayer,
             declaredProfile.Name,
             declaredProfile.Failure,
-            ResolveCacheHome(),
+            cacheHome,
             EmptyToNull(environment.GetVariable("JB_EXTENSIONS")),
             EmptyToNull(environment.GetVariable("JB_EXTENSION_SOURCE")),
             installation.ExecutablePath,
@@ -129,18 +137,21 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
 
     /// <summary>
     ///     Returns where a solution's ReSharper caches live for this server process: <c>JB_CACHE_HOME</c> if
-    ///     set, else <c>~/.jb-cache</c>.
+    ///     set, else <c>~/.jb-cache</c>, else <see langword="null" /> where the home directory is not an
+    ///     absolute path.
     /// </summary>
     /// <remarks>
-    ///     Readable without resolving a whole config, which would mean probing for <c>jb</c>: a probe timeout
-    ///     per candidate on a machine that has none.
+    ///     Readable without resolving a whole config, which can mean probing for <c>jb</c>, for up to a timeout per
+    ///     candidate. A path combined onto an empty home would be relative, and the cache, with every delete a
+    ///     reset or a reclaim makes in it, would land under the working directory.
     /// </remarks>
-    internal string ResolveCacheHome()
+    internal string? ResolveCacheHome()
     {
         string? cacheHome = EmptyToNull(environment.GetVariable("JB_CACHE_HOME"));
-        return cacheHome is not null
-            ? Path.GetFullPath(cacheHome, environment.CurrentDirectory)
-            : Path.Combine(environment.HomeDirectory, ".jb-cache");
+        if (cacheHome is not null) return Path.GetFullPath(cacheHome, environment.CurrentDirectory);
+
+        string home = environment.HomeDirectory;
+        return Path.IsPathFullyQualified(home) ? Path.Combine(home, ".jb-cache") : null;
     }
 
     /// <summary>Logs what this call resolved and how.</summary>
@@ -245,8 +256,8 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
         string solutionSettings = solutionPath + ".DotSettings";
         if (File.Exists(solutionSettings)) return solutionSettings;
 
-        string globalSettings = GlobalSettingsPath();
-        return File.Exists(globalSettings) ? globalSettings : null;
+        string? globalSettings = GlobalSettingsPath();
+        return globalSettings is not null && File.Exists(globalSettings) ? globalSettings : null;
     }
 
     /// <summary>Reads the cleanup profile a call that names none runs with.</summary>
@@ -284,8 +295,9 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
     /// </remarks>
     private bool JbMountsItself(string settingsPath, string solutionPath)
     {
-        return PathsEqual(settingsPath, solutionPath + ".DotSettings")
-               || PathsEqual(settingsPath, GlobalSettingsPath());
+        if (PathsEqual(settingsPath, solutionPath + ".DotSettings")) return true;
+
+        return GlobalSettingsPath() is { } globalSettings && PathsEqual(settingsPath, globalSettings);
     }
 
     /// <summary>
@@ -301,9 +313,18 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
         return SolutionModel.PathComparer.Equals(left, right);
     }
 
-    private string GlobalSettingsPath()
+    /// <summary>
+    ///     Returns the shared global settings file's path, or <see langword="null" /> where that path is not
+    ///     absolute: a home directory, or on Windows the roaming application-data folder, that is empty or relative.
+    /// </summary>
+    /// <remarks>
+    ///     A relative path would be looked up under the working directory, and a file the checkout holds
+    ///     there would be read as the user's global settings.
+    /// </remarks>
+    private string? GlobalSettingsPath()
     {
-        return Path.Combine(SharedSettingsDirectory(), "GlobalSettingsStorage.DotSettings");
+        string path = Path.Combine(SharedSettingsDirectory(), "GlobalSettingsStorage.DotSettings");
+        return Path.IsPathFullyQualified(path) ? path : null;
     }
 
     private string SharedSettingsDirectory()

@@ -178,9 +178,20 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
             : new ProbeOutcome(version, $"reported version {version}", ProbeEvidence.Ran);
     }
 
+    /// <summary>
+    ///     Lists what a probe tries, in order: the bare name, for the <c>PATH</c> lookup, then the global tools
+    ///     shim under <paramref name="homeDirectory" />.
+    /// </summary>
+    /// <remarks>
+    ///     The shim is offered under an absolute home alone. Combined onto an empty or relative one it would
+    ///     be a relative path, which a spawn resolves against the working directory, so a file the checkout
+    ///     holds at <c>.dotnet/tools/jb</c> would be run as <c>jb</c>.
+    /// </remarks>
     internal static IEnumerable<string> Candidates(string homeDirectory)
     {
         yield return "jb";
+
+        if (!Path.IsPathFullyQualified(homeDirectory)) yield break;
 
         string extension = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
         yield return Path.Combine(homeDirectory, ".dotnet", "tools", $"jb{extension}");

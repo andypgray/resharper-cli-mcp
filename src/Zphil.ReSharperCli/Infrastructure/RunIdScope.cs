@@ -11,7 +11,7 @@ namespace Zphil.ReSharperCli.Infrastructure;
 ///     <para>
 ///         The lines of a slow run are written by several classes, and a pre-warm and a tool call overlap by
 ///         design, so their cache-state, queue-wait and run lines interleave in one file with nothing else to
-///         tell them apart. <c>{SessionId}</c> already separates processes, so this only has to separate work
+///         tell them apart. <c>{ServerPid}</c> separates processes, so this only has to separate work
 ///         inside one.
 ///     </para>
 ///     <para>

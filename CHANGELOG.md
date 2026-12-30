@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file and the fault, and no file is touched. Repair the file, or pass `profile`. A call that passes `profile` still
   runs, and so does `resharper_inspect`, each with the warning above. A file another process holds locked fails one call, and the
   next call reads it again.
+- Each log entry's opening line carries the id of the server process that wrote it, in a new column after the
+  session id: `[timestamp] [level] [session] [pid] [run] [source] message`. One client session can have
+  several server processes, one after another across a reconnect or two at once, and each numbers its runs
+  from `0001`, so the session column did not separate them as the setup guide said. A script that reads the
+  log by column position has one more column to pass.
 
 ### Fixed
 
@@ -49,6 +54,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RESHARPER_MCP_LOG_LEVEL` falls back to `Warning` for a number or a comma-separated list, as for any other
   value that is not a level name. `Debug,Error` selected `Fatal`, which dropped warnings and errors from the
   log, and `0` selected `Verbose`.
+- The log file stays out of the working directory on a machine with no local application data folder. On
+  Linux with no `~/.local/share`, as in a new container or CI account, the server created
+  `Zphil.ReSharperCli/logs` inside the directory it was started in, which is usually the checkout. The log
+  directory is created where the platform places it, and where the platform reports no such folder the
+  server writes no log file.
+- The ReSharper cache, the `~/.dotnet/tools/jb` lookup and the global settings file stay out of the working
+  directory for an account whose home directory does not exist. The default cache directory became
+  `.jb-cache` inside the directory the server was started in, and the other two could be looked up there.
+  The paths are built from the home directory the platform names, whether or not it exists. Where the
+  platform reports no home directory, the `~/.dotnet/tools/jb` candidate is not tried, and the global settings
+  file is read only where its location does not depend on the home directory, which is `%APPDATA%` on Windows.
+  With `JB_CACHE_HOME` unset as well, a tool call that has found `jb` and its solution fails with an error that
+  names the variable; setting it to a directory cures that.
+- The log entries for an unhandled exception and an unobserved task exception carry a source. They were
+  written through the static logger and rendered with an empty source field, which the 1.5.0 entry said no
+  line did.
 - The setup guide, the README, `PRIVACY.md` and the `report` parameter's description said an inspection
   report is deleted once it is seven days old. No timer deletes one: the server tries to delete the reports
   more than seven days old just before it writes a new one, whether or not that write then succeeds, so the last
@@ -83,6 +104,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   severity. Such a rule was listed once per severity, ranked by each part of its count, and counted once per
   severity in `(+N rule(s) not listed)`. Its issues are summed under one entry. The `Low` rollup, which
   prints the severity beside each rule, still lists it once per severity.
+
+### Security
+
+- The log no longer records the value of `JB_EXTENSION_SOURCE`. With `RESHARPER_MCP_LOG_LEVEL` at `Debug` or
+  `Verbose`, the line that logs each `jb` command line wrote the feed URL as given, and a feed URL can carry a
+  credential in its user-info, its query or its path. The line shows `--source=***`. Log files written before
+  this change keep what they recorded until the sink deletes them, which it does once 31 newer daily files
+  exist; deleting the log directory removes them at once.
 
 ## [1.9.0] - 2026-12-14
 

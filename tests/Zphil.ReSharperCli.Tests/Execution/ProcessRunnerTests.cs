@@ -88,6 +88,26 @@ public sealed class ProcessRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_ASourceArgument_ReachesTheChildWholeAndTheLogMasked()
+    {
+        // The key is in each place a feed URL can hold one: the user-info, the path and the query.
+        const string source = "https://user:hunter2@feed.example.test/F/team/auth/hunter2/api/v3/index.json?sig=hunter2";
+        CapturingLoggerProvider logs = new();
+        ProcessRunner runner = new(_lifetime, Logs.For<ProcessRunner>(logs));
+        (string fileName, string[] arguments) = EchoCommand("--source=" + source);
+
+        ProcessResult result = await runner.RunAsync(fileName, arguments, GenerousTimeout, TestContext.Current.CancellationToken);
+
+        result.StandardOutput.ShouldContain("--source=" + source);
+        LogEntry starting = logs.ShouldHaveSingleLineWith("Arguments");
+        var logged = starting.Property("Arguments").ShouldBeAssignableTo<IReadOnlyList<string>>();
+        logged.ShouldNotBeNull();
+        logged.ShouldContain("--source=***");
+        string.Join(" ", logged).ShouldNotContain("hunter2");
+        starting.Message.ShouldNotContain("hunter2");
+    }
+
+    [Fact]
     public async Task RunAsync_ProcessExceedsTimeout_ThrowsProcessTimeoutException()
     {
         ProcessRunner runner = Runner();
@@ -250,6 +270,15 @@ public sealed class ProcessRunnerTests : IDisposable
         return OperatingSystem.IsWindows()
             ? ("cmd", ["/c", $"exit {code}"])
             : ("sh", ["-c", $"exit {code}"]);
+    }
+
+    /// <summary>
+    ///     Returns a command whose child prints <paramref name="text" />, which must hold no space and no
+    ///     character <c>cmd</c> gives a meaning to.
+    /// </summary>
+    private static (string FileName, string[] Arguments) EchoCommand(string text)
+    {
+        return OperatingSystem.IsWindows() ? ("cmd", ["/c", "echo", text]) : ("echo", [text]);
     }
 
     private static (string FileName, string[] Arguments) SleepThirtySecondsCommand()

@@ -60,6 +60,28 @@ public sealed class JbLocatorTests : IDisposable
         installation.ExecutablePath.ShouldBe(DotnetToolsCandidate);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative-home")]
+    public void Candidates_HomeDirectoryNotAbsolute_OffersThePathLookupAlone(string home)
+    {
+        // A shim under such a home would be a relative path, which a spawn resolves in the working directory.
+        JbLocator.Candidates(home).ShouldBe(["jb"]);
+    }
+
+    [Fact]
+    public async Task LocateAsync_NoAbsoluteHomeAndJbNotOnPath_ProbesThePathLookupAlone()
+    {
+        _environment.HomeDirectory = string.Empty;
+        _processRunner.AnyRun().Throws(new Win32Exception("The system cannot find the file specified."));
+        JbLocator locator = Locator();
+
+        await Should.ThrowAsync<UserErrorException>(() => locator.LocateAsync(Ct));
+
+        await _processRunner.Received(1).AnyRun();
+        await _processRunner.Received(1).AnyRunOf("jb");
+    }
+
     [Fact]
     public async Task LocateAsync_NoVersionLine_UsesTrimmedStdoutAsVersion()
     {
@@ -239,6 +261,24 @@ public sealed class JbLocatorTests : IDisposable
         LogEntry reprobe = _logs.ShouldHaveSingleLineWith("JbVersion");
         reprobe.Level.ShouldBe(LogLevel.Debug);
         reprobe.Property("JbVersion").ShouldBe("2026.2.1");
+    }
+
+    [Fact]
+    public async Task LocateAsync_ShimRewrittenBehindAWorkingJbOnPath_ProbesAgainAndKeepsTheOneOnPath()
+    {
+        // Two installs: the update changes a compared file, and the jb that answers is still the first one tried.
+        string shim = JbInstalls.PlantGlobalToolShim(_environment.HomeDirectory);
+        Probe("jb").Returns(JbStubs.VersionProbeAnswerFor("2026.1.2"));
+        Probe(DotnetToolsCandidate).Returns(JbStubs.VersionProbeAnswerFor("2026.2.3.1"));
+        JbLocator locator = Locator();
+        await locator.LocateAsync(Ct);
+
+        JbInstalls.UpdateInPlace(shim);
+        JbInstallation installation = await locator.LocateAsync(Ct);
+
+        await _processRunner.Received(2).AnyRunOf("jb");
+        installation.ExecutablePath.ShouldBe("jb");
+        installation.Version.ShouldBe("2026.1.2");
     }
 
     [Fact]

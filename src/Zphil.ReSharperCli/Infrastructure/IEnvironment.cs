@@ -12,6 +12,14 @@ internal interface IEnvironment
 {
     string CurrentDirectory { get; }
 
+    /// <summary>
+    ///     Gets the user's home directory as the platform names it, whether or not the directory exists.
+    /// </summary>
+    /// <remarks>
+    ///     Nothing makes it absolute: the platform answers with the empty string where it names no home. A
+    ///     path built on it must be tested with <see cref="Path.IsPathFullyQualified(string)" />, because a
+    ///     relative one resolves under the working directory.
+    /// </remarks>
     string HomeDirectory { get; }
 
     string? GetVariable(string name);

@@ -8,9 +8,11 @@ namespace Zphil.ReSharperCli.Pipeline;
 ///     Deserializes enum-typed tool parameters from JSON strings.
 /// </summary>
 /// <remarks>
-///     An unrecognised name (e.g. <c>severity: "HIGH"</c>) throws a <see cref="UserErrorException" /> listing
-///     every valid value, so the model can self-correct the next call; the default
-///     <see cref="JsonStringEnumConverter" /> raises a generic <c>JsonException</c> without that list.
+///     A string that is not one member name throws a <see cref="UserErrorException" /> listing every valid
+///     value, so the model can self-correct the next call: an unknown name (<c>severity: "HIGH"</c>), a
+///     number, or a comma-separated list of names, for the reason <see cref="EnumNames.TryParse{T}" /> gives.
+///     The default <see cref="JsonStringEnumConverter" /> binds <c>"0"</c> and <c>"Suggestion, Error"</c>, and
+///     refuses an unknown name with a generic <c>JsonException</c> that carries no such list.
 /// </remarks>
 internal sealed class EnumValidationConverterFactory : JsonConverterFactory
 {

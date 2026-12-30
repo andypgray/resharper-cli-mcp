@@ -12,5 +12,5 @@ internal sealed class SystemEnvironment : IEnvironment
 
     public string CurrentDirectory => Environment.CurrentDirectory;
 
-    public string HomeDirectory => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    public string HomeDirectory => SpecialFolders.PathOf(Environment.SpecialFolder.UserProfile);
 }

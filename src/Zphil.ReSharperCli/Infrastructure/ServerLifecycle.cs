@@ -50,7 +50,7 @@ internal sealed class ServerLifecycle(
             ServerVersion.Informational,
             Environment.ProcessId,
             environment.CurrentDirectory,
-            configResolver.ResolveCacheHome(),
+            configResolver.ResolveCacheHome() ?? ConfigResolver.NoCacheHome,
             // Pre-formatted, like the run-cap message a timeout reports with: a TimeSpan property renders as
             // a quoted "00:20:00" under this output template, where "20 minutes" is what a reader wants.
             DurationFormatter.Format(runTimeout),

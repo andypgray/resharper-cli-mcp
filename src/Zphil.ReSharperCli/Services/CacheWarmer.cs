@@ -27,7 +27,7 @@ namespace Zphil.ReSharperCli.Services;
 ///     <para>
 ///         Speculative work must never be able to fail, delay, or report through a tool call, so every path
 ///         here ends in a <see cref="WarmUpOutcome" /> and nothing propagates. Only an unexpected exception, or a
-///         pass that does not drain at shutdown, is a warning.
+///         drain that times out at shutdown, is a warning.
 ///     </para>
 ///     <para>
 ///         It is an <see cref="IHostedService" /> so that <see cref="StopAsync" /> can drain a pass in flight:
@@ -107,7 +107,9 @@ internal sealed class CacheWarmer(
     /// </summary>
     /// <remarks>
     ///     Republished when a pass starts, so a caller awaiting it after a re-arm waits for that pass rather
-    ///     than sailing past on the previous one's completed task.
+    ///     than sailing past on the previous one's completed task. The exception is a re-arm that lands after a
+    ///     pass has cleared its in-flight flag and before it completes this task: the new pass shares the task,
+    ///     which completes at once, and a shutdown that drains on it can return while that pass is running.
     /// </remarks>
     // A seam: a pass is fire-and-forget, so awaiting this is how a test sees one settle rather than sleeping past it.
     // StopAsync drains through the completion source itself.
@@ -142,9 +144,15 @@ internal sealed class CacheWarmer(
     }
 
     /// <summary>
-    ///     Cancels a pre-warm in flight and waits for it to let go, so the process never leaves a <c>jb</c>
-    ///     behind holding ReSharper's cache-generation lock.
+    ///     Cancels a pre-warm in flight and waits for it to let go, so that the process does not leave a
+    ///     <c>jb</c> behind holding ReSharper's cache-generation lock.
     /// </summary>
+    /// <remarks>
+    ///     Two passes can outlast the wait, and each is cancelled all the same: one that does not let go within
+    ///     <see cref="DrainTimeout" />, and a re-armed one that shares the signal of the pass before it, which
+    ///     <see cref="Finished" /> describes. A <c>jb</c> still running when the process exits is then
+    ///     <see cref="ChildProcessLifetime" />'s to end, where the platform has a primitive for it.
+    /// </remarks>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         // Unhook before shutting the door, not after: a signal arriving in between would start a pass this
@@ -177,8 +185,8 @@ internal sealed class CacheWarmer(
             return;
         }
 
-        // Logged because "drained cleanly" and "abandoned at the timeout" look identical from outside, and only
-        // the second explains why the next session found the generation held.
+        // Logged because "drained cleanly" and "abandoned at the timeout" look identical from outside, and the
+        // second explains why the next session found the generation held.
         logger.LogInformation("Drained the background cache pre-warm before shutting down");
     }
 
@@ -297,7 +305,8 @@ internal sealed class CacheWarmer(
     ///     <para>
     ///         It has its own switch and needs nothing the warm-up does: the cache home resolves without a
     ///         solution or a <c>jb</c>, so a server with the pre-warm off, or started outside any .NET
-    ///         repository, still sweeps. Nothing it meets reaches the pass's outcome, which reports the warm-up.
+    ///         repository, still sweeps. A server with no cache home to resolve skips the step. Nothing it meets
+    ///         reaches the pass's outcome, which reports the warm-up.
     ///     </para>
     /// </remarks>
     private async Task ReclaimOnceAsync()
@@ -308,7 +317,14 @@ internal sealed class CacheWarmer(
 
         try
         {
-            await reclaimer.SweepAsync(configResolver.ResolveCacheHome(), _stopping.Token);
+            if (configResolver.ResolveCacheHome() is not { } cacheHome)
+            {
+                // Debug: the decline costs nothing, and the startup line reports the same missing cache home.
+                logger.LogDebug("Skipped the cache reclaim: cache home {CacheHome}", ConfigResolver.NoCacheHome);
+                return;
+            }
+
+            await reclaimer.SweepAsync(cacheHome, _stopping.Token);
         }
         catch (Exception exception)
         {
@@ -390,9 +406,9 @@ internal sealed class CacheWarmer(
     ///     Resolves the solution a pass with no given target warms.
     /// </summary>
     /// <remarks>
-    ///     None means no <c>jb</c> installed, or no solution in the working directory, which is the ordinary
-    ///     shape of a server started somewhere that is not a .NET repo. There is nothing to warm and nobody to
-    ///     tell.
+    ///     None means the resolver refused, as it does with no <c>jb</c> installed, with no cache home, or with
+    ///     no solution in the working directory, which is the ordinary shape of a server started somewhere that
+    ///     is not a .NET repo. There is nothing to warm and nobody to tell.
     /// </remarks>
     private async Task<ResolvedConfig?> TryResolveTargetAsync()
     {

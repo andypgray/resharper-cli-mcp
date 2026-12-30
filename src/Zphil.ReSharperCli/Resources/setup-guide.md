@@ -14,11 +14,11 @@ This server bundles no JetBrains software. It shells out to a `jb` you install y
 dotnet tool install -g JetBrains.ReSharper.GlobalTools
 ```
 
-`jb` is located the first time the server needs it, by running `jb inspectcode --version` against two
+`jb` is located the first time the server needs it, by running `jb inspectcode --version` against up to two
 candidates, in order:
 
 1. `jb` on `PATH`,
-2. `~/.dotnet/tools/jb` (`jb.exe` on Windows).
+2. `~/.dotnet/tools/jb` (`jb.exe` on Windows), tried only where the platform reports a home directory.
 
 The second candidate matters because an MCP client starts this server as a child process that often does
 *not* inherit your shell's `PATH` — a `jb` that works in your terminal can still be invisible here. At
@@ -31,11 +31,14 @@ call, not to install the tool again. Reference:
 <https://www.jetbrains.com/help/resharper/ReSharper_Command_Line_Tools.html>
 
 Later calls reuse that answer while the `jb` files are unchanged. Each call compares the write time and size
-of `~/.dotnet/tools/jb` and of the first `jb` on `PATH` with their values at the last probe, and probes again
-when either has changed. `dotnet tool update -g JetBrains.ReSharper.GlobalTools` rewrites the first, so a
-running server picks up an update on its next call without a restart. A call already queued or running when
-`jb` was replaced keeps the version its probe reported, and so does the pre-warm such a call re-arms when it
-times out.
+of each candidate's file (the first `jb` on `PATH`, then `~/.dotnet/tools/jb` where that is a candidate) with
+their values at the last probe, and probes again, in the order above, when one has changed.
+`dotnet tool update -g JetBrains.ReSharper.GlobalTools` rewrites `~/.dotnet/tools/jb`, so where that file is
+one of those compared, the next call probes again without a restart. It runs the updated build only where that
+file is the `jb` that answers: a separate `jb` that comes first on `PATH` and still works is used as before.
+An update of a `jb` that is not compared does not cause a probe. A call already queued or running when `jb`
+was replaced keeps the version its probe reported, and so does the pre-warm such a call re-arms when it times
+out.
 
 ## Which solution a call runs against
 
@@ -216,8 +219,8 @@ the client side too (for Claude Code, the `MCP_TOOL_TIMEOUT` environment variabl
 To spend that cold run on idle time instead of yours, the server starts one speculative
 `jb inspectcode` as soon as a client connects — long before the first tool call, usually. It targets
 exactly the solution a call with no `solutionPath` would find, and does nothing at all when there is none,
-so a server started somewhere without a solution simply never pre-warms. Nothing about it is visible in a
-tool result.
+so a server started somewhere without a solution simply never pre-warms. Nor does one with nowhere to put the
+cache: no home directory, and `JB_CACHE_HOME` unset. Nothing about it is visible in a tool result.
 
 It is never allowed to cost you anything **in this server process**: a tool call arriving mid-pre-warm
 *cancels* it and takes the cache for itself, so the call waits for `jb` to be killed and reaped — a second
@@ -551,7 +554,7 @@ something `jb` itself is told; the `RESHARPER_MCP_` ones govern this server's ow
 |---|---|
 | `JB_SOLUTION_PATH` | Solution to use when the working directory holds zero or several. The `solutionPath` argument overrides it per call. |
 | `JB_SETTINGS_PATH` | Explicit `.DotSettings` file. It is passed to `jb` as `--settings`, which mounts it as a Custom layer above the solution's and every project's own settings, so its values win wherever both set one — use it only when that is the intent. Two files are the exception: a value that resolves to the path of the solution's own `{solution}.DotSettings`, or of the global `GlobalSettingsStorage.DotSettings`, adds no `--settings`, because `jb` mounts those two itself, where it always does. Every other file is passed, including one `jb` also finds itself: a project's own `{project}.csproj.DotSettings` named here outranks every other project's settings. A path that reaches either file through a symbolic link or a short (8.3) name is not recognised as that file and is passed like any other. A cleanup that names no `profile` reads its default from this file and, where this file declares none, from the settings file resolution reaches without the variable: the solution's `{solution}.DotSettings`, or the global file where the solution has none. Set but missing logs a warning and falls through to the next settings source rather than failing the call. |
-| `JB_CACHE_HOME` | ReSharper cache directory (default `~/.jb-cache`). |
+| `JB_CACHE_HOME` | ReSharper cache directory (default `~/.jb-cache`). Sessions that share one name it by the same path. Where the platform reports no home directory there is no default: a tool call that has found `jb` and its solution fails with an error naming this variable until it is set. |
 | `JB_EXTENSIONS` | Semicolon-separated ReSharper plugin IDs to load. |
 | `JB_EXTENSION_SOURCE` | Custom NuGet source for those plugins. |
 | `RESHARPER_MCP_TIMEOUT_SECS` | Cap in seconds on one `jb` run, and on the wait for one already in flight (default `600`). Clamped to 60…86,400; anything unreadable falls back to `600`. |
@@ -565,17 +568,21 @@ something `jb` itself is told; the `RESHARPER_MCP_` ones govern this server's ow
 
 One daily-rolling file under `%LOCALAPPDATA%\Zphil.ReSharperCli\logs` on Windows, or the platform
 equivalent elsewhere, keeping the last 31 files: a day on which nothing is logged writes none, so they can
-span more than 31 days. `RESHARPER_MCP_LOG_LEVEL` chooses the level; the default is
-`Warning`, which records unexpected failures only. An expected error — a missing `jb`, an undiscoverable
+span more than 31 days. The server creates the directory if it is missing; where the platform reports no
+local application data folder, it writes no log file. `RESHARPER_MCP_LOG_LEVEL` chooses the level; the
+default is `Warning`, which records unexpected failures only. An expected error — a missing `jb`, an undiscoverable
 solution, a bad path, a non-zero `jb` exit — is returned to you in the tool result and is never written to
 the log at any level.
 
-Each line reads
-`[timestamp] [level] [session] [run] [source] message`. **Session** is `CLAUDE_CODE_SESSION_ID` when the
-client sets it, else a short random id, and it separates concurrent server processes sharing the daily file.
-**Run** is a four-digit counter over one process: every tool call and every pre-warm pass gets one, and every
-line that call or pass causes carries it, so interleaved work can be read apart. A line belonging to no run —
-startup, shutdown — reads `----`.
+Each entry opens with a line that reads
+`[timestamp] [level] [session] [pid] [run] [source] message`; an exception's text follows on lines of its own,
+which carry no columns. **Session** is `CLAUDE_CODE_SESSION_ID` when the client sets it, else a short random
+id. It ties an entry to a client session, and one session can have more than one server process: a reconnect
+starts a new one, and two can run at once. **Pid** is the id of the server process that wrote the entry, and
+it is what separates the processes sharing the daily file. **Run** is a counter over one process, padded to
+four digits: every tool call and every pre-warm pass gets one, and every entry that call or pass causes
+carries it, so interleaved work can be read apart. Read it with the pid, because each process counts from
+`0001`. An entry belonging to no run — startup, shutdown — reads `----`.
 
 `Information` is what to raise the level to when a call was slower than expected. It carries what this server
 did and nothing else: the MCP SDK's and .NET Hosting's own categories are held at `Warning`, and this server
@@ -585,7 +592,7 @@ emits its own startup, shutdown, and per-run lines in their place.
 |---|---|
 | `Warning` (default) | Unexpected failures, plus the degradations that leave a promise unkept — a settings file named but missing, a run lock that could not be taken, a cache reset that could not be recorded. |
 | `Information` | The startup fingerprint (version, pid, cache home, run cap, pre-warm on/off, cache reclaim on/off, orphan guard) · the config each call resolved and how it found its solution · one line as each `jb` run starts, naming its cache state and how long it queued · one as it ends, with its exit code and duration · every transplant decision, seeded or declined, with its reason · a notable wait for this server's own jb slot or for the cache lock · a pre-warm's start and outcome · a speculative pass stood down for a call · what a cache reset dropped · what a reclaim of a gone checkout's cache dropped. |
-| `Debug` | The full `jb` command line · one line per `jb` candidate probed, with what it answered and how long it took, including a candidate that failed before a later one succeeded · the tool-call envelope and argument shape · the detail level a response settled at, and whether it was truncated · cache generation sizes · warm-marker stamps · the declines and skips that cost nothing. |
+| `Debug` | The `jb` command line, with the value of `--source` (`JB_EXTENSION_SOURCE`) shown as `***` · one line per `jb` candidate probed, with what it answered and how long it took, including a candidate that failed before a later one succeeded · the tool-call envelope and argument shape · the detail level a response settled at, and whether it was truncated · cache generation sizes · warm-marker stamps · the declines and skips that cost nothing. |
 
 A typical inspect costs about four `Information` lines, so a day at that level stays readable. Two of them
 are the pair around the `jb` run, and the first of the pair is written *before* the run, because a `jb` run

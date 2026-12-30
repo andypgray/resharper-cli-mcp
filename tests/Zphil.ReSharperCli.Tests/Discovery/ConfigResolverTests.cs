@@ -238,8 +238,7 @@ public sealed class ConfigResolverTests : IDisposable
         // An adjacent file is planted too, so the env path has a layer below it to outrank.
         _environment.PlantSolution("App.sln");
         DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, string.Empty);
-        string settings = Path.Combine(_environment.CreateTempDirectory(), "Custom.DotSettings");
-        File.WriteAllText(settings, string.Empty);
+        string settings = SolutionFiles.Plant(_environment.CreateTempDirectory(), "Custom.DotSettings");
         _environment.SetVariable("JB_SETTINGS_PATH", settings);
 
         ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
@@ -305,6 +304,102 @@ public sealed class ConfigResolverTests : IDisposable
     }
 
     [Fact]
+    public async Task ResolveAsync_RelativeHome_FindsNoSharedSettingsUnderIt()
+    {
+        _environment.PlantSolution("App.sln");
+        _environment.SetVariable("JB_CACHE_HOME", _environment.CreateTempDirectory());
+        string shared = WriteSharedGlobalSettings();
+        // The product resolves a relative path against the process's own working directory, so the relative
+        // home is spelled from there.
+        string relativeHome = Path.GetRelativePath(Directory.GetCurrentDirectory(), _environment.HomeDirectory);
+        Assert.SkipWhen(
+            Path.IsPathFullyQualified(relativeHome),
+            "The temp root shares no root with the working directory, so no relative spelling reaches it.");
+        string relativeShared = Path.Combine(relativeHome, Path.GetRelativePath(_environment.HomeDirectory, shared));
+        File.Exists(relativeShared).ShouldBeTrue();
+        _environment.HomeDirectory = relativeHome;
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SettingsPath.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative-home")]
+    public async Task ResolveAsync_NoAbsoluteHomeButAnAbsoluteAppData_StillFindsTheSharedSettings(string home)
+    {
+        // Windows places the shared settings by the roaming application-data folder, so a missing home says
+        // nothing about them.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "APPDATA places the shared settings on Windows alone.");
+        _environment.PlantSolution("App.sln");
+        _environment.HomeDirectory = home;
+        _environment.SetVariable("JB_CACHE_HOME", _environment.CreateTempDirectory());
+        _environment.SetVariable("APPDATA", _environment.CreateTempDirectory());
+        string shared = WriteSharedGlobalSettings();
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SettingsPath.ShouldBe(shared);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_NoAbsoluteHomeAndJbSettingsPathNamesTheAppDataSharedSettings_IsNotACustomLayer()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "APPDATA places the shared settings on Windows alone.");
+        _environment.PlantSolution("App.sln");
+        _environment.HomeDirectory = string.Empty;
+        _environment.SetVariable("JB_CACHE_HOME", _environment.CreateTempDirectory());
+        _environment.SetVariable("APPDATA", _environment.CreateTempDirectory());
+        string shared = WriteSharedGlobalSettings();
+        _environment.SetVariable("JB_SETTINGS_PATH", shared);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        // jb mounts this file itself, so naming it must not demote the project layers.
+        config.SettingsPath.ShouldBe(shared);
+        config.SettingsPathIsCustomLayer.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RelativeAppData_FindsNoSharedSettingsUnderIt()
+    {
+        // The home is absolute here, so only the finished path shows that the lookup would be relative.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "APPDATA places the shared settings on Windows alone.");
+        _environment.PlantSolution("App.sln");
+        string appData = _environment.CreateTempDirectory();
+        _environment.SetVariable("APPDATA", appData);
+        string shared = WriteSharedGlobalSettings();
+        string relativeAppData = Path.GetRelativePath(Directory.GetCurrentDirectory(), appData);
+        Assert.SkipWhen(
+            Path.IsPathFullyQualified(relativeAppData),
+            "The temp root shares no root with the working directory, so no relative spelling reaches it.");
+        string relativeShared = Path.Combine(relativeAppData, Path.GetRelativePath(appData, shared));
+        File.Exists(relativeShared).ShouldBeTrue();
+        _environment.SetVariable("APPDATA", relativeAppData);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SettingsPath.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_NoAbsoluteHome_AJbSettingsPathFileIsACustomLayer()
+    {
+        // With no global settings path to compare against, the named file is still one jb cannot find itself.
+        _environment.PlantSolution("App.sln");
+        _environment.HomeDirectory = string.Empty;
+        _environment.SetVariable("JB_CACHE_HOME", _environment.CreateTempDirectory());
+        string settings = SolutionFiles.Plant(_environment.CreateTempDirectory(), "Custom.DotSettings");
+        _environment.SetVariable("JB_SETTINGS_PATH", settings);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SettingsPath.ShouldBe(settings);
+        config.SettingsPathIsCustomLayer.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ResolveAsync_SettingsDeclareSilentCleanupProfile_ResolvesIt()
     {
         _environment.PlantSolution("App.sln");
@@ -335,7 +430,7 @@ public sealed class ConfigResolverTests : IDisposable
     {
         // '%' and '#' are URI metacharacters and legal in a path. Reading the settings file
         // through a stream keeps them a non-issue; this pins that, so a switch to a URI-resolving overload
-        // cannot make a declared profile silently read as unset on some platform.
+        // cannot lose a declared profile on some platform.
         string awkwardDirectory = Path.Combine(_environment.CreateTempDirectory(), "100%#done");
         Directory.CreateDirectory(awkwardDirectory);
         _environment.CurrentDirectory = awkwardDirectory;
@@ -613,6 +708,47 @@ public sealed class ConfigResolverTests : IDisposable
         ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
 
         config.CacheHome.ShouldBe(Path.Combine(_environment.CurrentDirectory, "relative-cache"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative-home")]
+    public async Task ResolveAsync_NoAbsoluteHomeAndNoJbCacheHome_RefusesNamingTheVariable(string home)
+    {
+        // A default built on such a home would be a relative path, and the cache, with every delete a reset
+        // makes in it, would land under the working directory.
+        _environment.PlantSolution("App.sln");
+        _environment.HomeDirectory = home;
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync(null, Ct));
+
+        exception.Message.ShouldBe(
+            "No home directory found, so the ReSharper cache has no default location.\n"
+            + "Set the JB_CACHE_HOME environment variable to the directory the cache should use.");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative-home")]
+    public void ResolveCacheHome_NoAbsoluteHomeAndNoJbCacheHome_IsNull(string home)
+    {
+        // The startup line and the reclaim step read this without a config, and neither may fail on it.
+        _environment.HomeDirectory = home;
+
+        _resolver.ResolveCacheHome().ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_NoAbsoluteHomeButJbCacheHomeSet_UsesTheVariable()
+    {
+        _environment.PlantSolution("App.sln");
+        _environment.HomeDirectory = string.Empty;
+        string cache = _environment.CreateTempDirectory();
+        _environment.SetVariable("JB_CACHE_HOME", cache);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.CacheHome.ShouldBe(cache);
     }
 
     [Fact]

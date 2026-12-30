@@ -76,8 +76,7 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
         using Process process = new();
         process.StartInfo = startInfo;
 
-        // The full command line, which is what lets a slow run be reproduced by hand.
-        logger.LogDebug("Starting {FileName} {Arguments}", command.FileName, command.Arguments);
+        logger.LogDebug("Starting {FileName} {Arguments}", command.FileName, LoggedCommandLine.Of(command.Arguments));
         var elapsed = Stopwatch.StartNew();
 
         // A missing executable throws Win32Exception here, and it propagates, as IProcessRunner documents.

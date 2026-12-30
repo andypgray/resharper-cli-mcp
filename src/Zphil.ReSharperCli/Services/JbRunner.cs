@@ -556,7 +556,7 @@ internal sealed class JbRunner(
 
         if (config.Extensions is not null) arguments.Add($"-x={config.Extensions}");
 
-        if (config.ExtensionSource is not null) arguments.Add($"--source={config.ExtensionSource}");
+        if (config.ExtensionSource is not null) arguments.Add($"{LoggedCommandLine.SourceOption}{config.ExtensionSource}");
     }
 
     /// <summary>

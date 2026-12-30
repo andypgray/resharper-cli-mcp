@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -5,9 +6,11 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Extensions.Logging;
+using Serilog.Formatting.Display;
 using Shouldly;
 using Xunit;
 using Zphil.ReSharperCli.Infrastructure;
+using Zphil.ReSharperCli.Tests.TestDoubles;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace Zphil.ReSharperCli.Tests.Infrastructure;
@@ -15,7 +18,7 @@ namespace Zphil.ReSharperCli.Tests.Infrastructure;
 /// <summary>
 ///     Pins the level policy of the file log, driven through the real
 ///     <see cref="SerilogConfiguration.Configure" /> against an in-memory sink,
-///     <see cref="SerilogConfiguration.ParseLogLevel" />, and the factory registration
+///     <see cref="SerilogConfiguration.ParseLogLevel" />, where the log file goes, and the factory registration
 ///     <see cref="SerilogConfiguration.AddSerilogLogging" /> makes.
 /// </summary>
 /// <remarks>
@@ -150,6 +153,44 @@ public sealed class SerilogConfigurationTests
     }
 
     [Fact]
+    public void OutputTemplate_OpensAnEntryWithTheColumnsInTheOrderTheSetupGuideGives()
+    {
+        // Two server processes can share a session id and a daily file, and each counts its runs from 0001,
+        // so the pid column is what tells their entries apart.
+        CollectingSink sink = new();
+        using SerilogLoggerFactory factory = Factory(sink, LogEventLevel.Information);
+        factory.CreateLogger("Zphil.ReSharperCli.Services.JbRunner").LogInformation("jb inspectcode starting");
+        LogEvent entry = sink.Events.ShouldHaveSingleItem();
+        var session = entry.Properties["SessionId"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>();
+
+        // Rendered as the file sink renders it: the same template under the same culture.
+        MessageTemplateTextFormatter formatter = new(SerilogConfiguration.OutputTemplate, CultureInfo.InvariantCulture);
+        using StringWriter rendered = new();
+        formatter.Format(entry, rendered);
+
+        var timestamp = entry.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+        rendered.ToString().ShouldBe(
+            $"[{timestamp}] [INF] [{session}] [{Environment.ProcessId}] [{RunIdScope.OutsideARun}] "
+            + $"[Zphil.ReSharperCli.Services.JbRunner] jb inspectcode starting{Environment.NewLine}");
+    }
+
+    [Fact]
+    public void SourceColumn_NamesTheBootstrapOnARootLoggerEntry_AndTheClassOnItsOwn()
+    {
+        // The crash handlers write through the root logger, which attaches no source, and a class logger
+        // brings its own, which the default must not replace.
+        CollectingSink sink = new();
+        Logger root = Root(sink, LogEventLevel.Information);
+        using SerilogLoggerFactory factory = new(root, true);
+
+        root.Fatal(new InvalidOperationException("boom"), "Unhandled exception");
+        factory.CreateLogger("Zphil.ReSharperCli.Services.JbRunner").LogInformation("jb inspectcode starting");
+
+        sink.Events.Select(SourceOf).ShouldBe(
+            [typeof(SerilogConfiguration).FullName!, "Zphil.ReSharperCli.Services.JbRunner"]);
+    }
+
+    [Fact]
     public void AddSerilogLogging_MakesSerilogTheWholeFactory_WithNoProviderBesideIt()
     {
         // The factory is resolved and never logged through, so the static Log.Logger is untouched.
@@ -162,6 +203,57 @@ public sealed class SerilogConfigurationTests
         // log that looks configured and never writes a line.
         services.GetRequiredService<ILoggerFactory>().ShouldBeOfType<SerilogLoggerFactory>();
         services.GetServices<ILoggerProvider>().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative/data")]
+    public void LogDirectoryUnder_AFolderThatIsNotAbsolute_NamesNoDirectory(string folder)
+    {
+        SerilogConfiguration.LogDirectoryUnder(folder).ShouldBeNull();
+    }
+
+    [Fact]
+    public void LogDirectoryUnder_AnAbsoluteFolder_IsTheProductLogsDirectoryUnderIt()
+    {
+        using FakeEnvironment environment = new();
+        string folder = environment.CreateTempDirectory();
+
+        SerilogConfiguration.LogDirectoryUnder(folder).ShouldBe(Path.Combine(folder, "Zphil.ReSharperCli", "logs"));
+    }
+
+    [Fact]
+    public void WriteToLogFile_ADirectoryThatDoesNotExist_CreatesItAndWritesTheDailyFile()
+    {
+        // A folder is named whether or not its directory exists, so the sink has to be what creates it.
+        using FakeEnvironment environment = new();
+        string logDirectory = Path.Combine(environment.CreateTempDirectory(), "missing", "logs");
+        LoggerConfiguration configuration = SerilogConfiguration.Configure(new LoggerConfiguration(), LogEventLevel.Warning);
+
+        using (Logger logger = SerilogConfiguration.WriteToLogFile(configuration, logDirectory).CreateLogger())
+        {
+            logger.Warning("the one line");
+        }
+
+        string file = Directory.GetFiles(logDirectory).ShouldHaveSingleItem();
+        Path.GetFileName(file).ShouldStartWith("resharper-cli-mcp-");
+        File.ReadAllText(file).ShouldContain("the one line");
+    }
+
+    [Fact]
+    public void WriteToLogFile_NoDirectory_LeavesTheLoggerUsable()
+    {
+        CollectingSink sink = new();
+        LoggerConfiguration configuration = SerilogConfiguration
+            .Configure(new LoggerConfiguration(), LogEventLevel.Warning)
+            .WriteTo.Sink(sink);
+
+        using (Logger logger = SerilogConfiguration.WriteToLogFile(configuration, null).CreateLogger())
+        {
+            logger.Warning("the one line");
+        }
+
+        sink.Events.ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -177,12 +269,23 @@ public sealed class SerilogConfigurationTests
     /// </summary>
     private static SerilogLoggerFactory Factory(CollectingSink sink, LogEventLevel minimumLevel)
     {
-        Logger logger = SerilogConfiguration
+        return new SerilogLoggerFactory(Root(sink, minimumLevel), true);
+    }
+
+    /// <summary>Builds the root logger alone, which is what Serilog's static logger is in production.</summary>
+    private static Logger Root(CollectingSink sink, LogEventLevel minimumLevel)
+    {
+        return SerilogConfiguration
             .Configure(new LoggerConfiguration(), minimumLevel)
             .WriteTo.Sink(sink)
             .CreateLogger();
+    }
 
-        return new SerilogLoggerFactory(logger, true);
+    private static string SourceOf(LogEvent entry)
+    {
+        return entry.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source)
+            ? source.ToString().Trim('"')
+            : "(none)";
     }
 
     private static string RunIdOf(LogEvent entry)

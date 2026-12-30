@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Zphil.ReSharperCli.Infrastructure;
 
 namespace Zphil.ReSharperCli.Pipeline;
 
@@ -35,10 +36,7 @@ internal sealed class EnumValidationConverterFactory : JsonConverterFactory
 
             string? name = reader.GetString();
 
-            // Rejected before parsing, because Enum.TryParse would bind a numeric string to an ordinal.
-            if (name is not null && EnumStringHelper.LooksNumeric(name)) throw new UserErrorException(BuildMessage(name));
-
-            if (name is not null && Enum.TryParse(name, true, out T parsed) && Enum.IsDefined(typeof(T), parsed)) return parsed;
+            if (EnumNames.TryParse(name, out T parsed)) return parsed;
 
             throw new UserErrorException(BuildMessage(name));
         }

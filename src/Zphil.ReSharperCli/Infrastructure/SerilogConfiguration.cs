@@ -144,16 +144,15 @@ internal static class SerilogConfiguration
     ///     Parses a <see cref="LogLevelVariable" /> value into a Serilog level, accepting both
     ///     <see cref="LogLevel" /> and <see cref="LogEventLevel" /> names.
     /// </summary>
-    /// <remarks>Null, blank, or unrecognised input falls back to <see cref="LogEventLevel.Warning" />.</remarks>
+    /// <remarks>
+    ///     Anything that is not one level name falls back to <see cref="LogEventLevel.Warning" />: null, blank,
+    ///     an unknown word, a number, a comma-separated list.
+    /// </remarks>
     internal static LogEventLevel ParseLogLevel(string? envValue)
     {
-        if (string.IsNullOrWhiteSpace(envValue)) return LogEventLevel.Warning;
+        if (EnumNames.TryParse(envValue, out LogLevel msLevel)) return LevelConvert.ToSerilogLevel(msLevel);
 
-        // Enum.TryParse also binds numeric strings ("99") to an undefined enum value, so both parses guard
-        // with Enum.IsDefined to keep them on the fallback.
-        if (Enum.TryParse(envValue, true, out LogLevel msLevel) && Enum.IsDefined(msLevel)) return LevelConvert.ToSerilogLevel(msLevel);
-
-        if (Enum.TryParse(envValue, true, out LogEventLevel serilogLevel) && Enum.IsDefined(serilogLevel)) return serilogLevel;
+        if (EnumNames.TryParse(envValue, out LogEventLevel serilogLevel)) return serilogLevel;
 
         return LogEventLevel.Warning;
     }

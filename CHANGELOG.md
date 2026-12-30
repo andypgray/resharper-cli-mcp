@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so an unplugged drive listed exactly as a deleted checkout does, and its cache was deleted 24 hours after
   its last run. A path whose first missing directory is in one of those places is kept. A mount elsewhere that
   removes its own mount point still reads as gone; `RESHARPER_MCP_CACHE_RECLAIM=off` covers it.
+- A `severity`, `detail` or `report` argument is read as one value name. A comma-separated list was read as a
+  combination, so `severity: "Suggestion, Error"` ran at `Error` and could come back clean over a solution
+  with warnings, and a signed number such as `+2` was accepted under a culture whose plus sign is not `+`.
+  Both get the error that lists the valid values. A name still matches in any letter case.
+- `RESHARPER_MCP_LOG_LEVEL` falls back to `Warning` for a number or a comma-separated list, as for any other
+  value that is not a level name. `Debug,Error` selected `Fatal`, which dropped warnings and errors from the
+  log, and `0` selected `Verbose`.
 
 ## [1.9.0] - 2026-12-14
 

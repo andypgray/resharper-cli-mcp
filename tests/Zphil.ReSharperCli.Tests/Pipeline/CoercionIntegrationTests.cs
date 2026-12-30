@@ -2,6 +2,7 @@ using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using NSubstitute;
 using Shouldly;
 using Xunit;
 using Zphil.ReSharperCli.Tests.TestSupport;
@@ -151,6 +152,8 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
 
     [Theory]
     [InlineData("severity", "HIGH", "Suggestion, Warning, Error")]
+    // Two valid names in one string: it would otherwise run at Error and hide every warning.
+    [InlineData("severity", "Suggestion, Error", "Suggestion, Warning, Error")]
     // The formats jb offers but this server does not are rejected by name, not silently ignored.
     [InlineData("report", "Xml", "None, Markdown")]
     // A plausible borrowing from other tools' vocabulary, and not one of these.
@@ -175,6 +178,9 @@ public sealed class CoercionIntegrationTests(AdvertisedToolsFixture advertised)
         text.ShouldContain(invalidValue);
         text.ShouldContain($"Valid values: {validValues}");
         harness.Logs.Warnings.ShouldBeEmpty();
+
+        // The binder refused the argument, so no jb was probed or run.
+        await harness.ProcessRunner.DidNotReceive().AnyRun();
     }
 
     [Theory]

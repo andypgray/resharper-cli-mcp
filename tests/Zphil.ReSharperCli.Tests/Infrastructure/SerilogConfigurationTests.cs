@@ -52,6 +52,12 @@ public sealed class SerilogConfigurationTests
     [InlineData("", LogEventLevel.Warning)]
     [InlineData("   ", LogEventLevel.Warning)]
     [InlineData(null, LogEventLevel.Warning)]
+    // A list or a number is not a level name: Enum.TryParse would read these as Fatal, Verbose and Debug.
+    [InlineData("Debug,Error", LogEventLevel.Warning)]
+    [InlineData("0", LogEventLevel.Warning)]
+    [InlineData("+1", LogEventLevel.Warning)]
+    // Surrounding white space is ignored.
+    [InlineData(" Debug ", LogEventLevel.Debug)]
     public void ParseLogLevel_MapsKnownNamesAndFallsBackToWarning(string? envValue, LogEventLevel expected)
     {
         LogEventLevel level = SerilogConfiguration.ParseLogLevel(envValue);

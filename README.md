@@ -17,13 +17,20 @@ The server runs `jb` for each call, manages its cache, and parses its SARIF repo
 ## Quickstart
 
 Use the .NET 10 SDK or later. The ReSharper CLI is free and runs without an IDE or a ReSharper license. Skip the first command if you already have `jb`.
+If you plan to use the [Codex plugin](#install-as-a-codex-plugin) or [Claude Code plugin](#install-as-a-claude-code-plugin), skip the second command and follow the plugin instructions below.
 
 ```sh
 dotnet tool install -g JetBrains.ReSharper.GlobalTools
 dotnet tool install -g Zphil.ReSharperCli
 ```
 
-Register `resharper-cli-mcp` as a stdio server with no arguments. Most clients take this entry in their MCP config file.
+In Codex CLI, register the globally installed server with one command.
+
+```sh
+codex mcp add resharper -- resharper-cli-mcp
+```
+
+For other clients, register `resharper-cli-mcp` as a stdio server with no arguments. Most clients take this entry in their MCP config file.
 
 ```json
 {
@@ -43,6 +50,21 @@ Register `resharper-cli-mcp` as a stdio server with no arguments. Most clients t
 The [install guide](https://github.com/andypgray/resharper-cli-mcp/blob/main/llms-install.md) gives the file and entry for Claude Code, Codex CLI, Visual Studio, VS Code, Cursor, Rider, Junie and Cline.
 
 Build a fresh checkout before inspecting it. Both ReSharper commands run with `--no-build`. If the server's working directory contains multiple solutions or none, set [`JB_SOLUTION_PATH`](#configuration). For a read-only first call, ask your agent to inspect the solution for warnings.
+
+### Install as a Codex plugin
+
+The plugin runs a pinned release of the server through `dotnet dnx`. Install `jb` and the .NET 10 SDK or later.
+
+```sh
+codex plugin marketplace add andypgray/resharper-cli-mcp
+codex plugin add resharper-cli-mcp@resharper-cli-mcp
+```
+
+Codex starts the server inside the plugin's directory, so it cannot discover your solution. Add a line like this to your project's `AGENTS.md` so Codex resolves the path in each checkout.
+
+> On every ReSharper tool call, pass the absolute path to the solution in the current checkout as `solutionPath`.
+
+Run `codex plugin marketplace upgrade resharper-cli-mcp` to refresh the marketplace.
 
 ### Install as a Claude Code plugin
 
@@ -103,7 +125,7 @@ Set these in the client config's `env` block. All are optional. The `JB_` variab
 | `RESHARPER_MCP_LOG_LEVEL` | `Warning` | Level for the rolling file log: `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. The Microsoft names `Trace` and `Critical` also work, and any value it does not recognise falls back to `Warning`. |
 | `MAX_MCP_OUTPUT_TOKENS` | 25,000 characters | Client output budget that responses are reduced to fit, at 2.5 characters per token. |
 
-The solution comes from the `solutionPath` argument, then `JB_SOLUTION_PATH`, then the one `.sln` or `.slnx` in the working directory, with no walk up to a parent. The first two also accept a solution filter (`.slnf`), whose settings are read from the solution it names. Logs roll daily under `%LOCALAPPDATA%\Zphil.ReSharperCli\logs` on Windows, and the platform equivalent elsewhere.
+The solution comes from the `solutionPath` argument, then `JB_SOLUTION_PATH`, then the one `.sln` or `.slnx` in the working directory, with no walk up to a parent. A server that a plugin host starts inside the plugin's own directory, as Codex does, discovers none and needs an absolute path. The first two also accept a solution filter (`.slnf`), whose settings are read from the solution it names. Logs roll daily under `%LOCALAPPDATA%\Zphil.ReSharperCli\logs` on Windows, and the platform equivalent elsewhere.
 
 Two guides go deeper, and the server serves both as MCP resources for an agent to read. The [setup guide](https://github.com/andypgray/resharper-cli-mcp/blob/main/src/Zphil.ReSharperCli/Resources/setup-guide.md) (`resharper://guides/setup`) covers discovery, the cache, run times and output limits. The [configuration guide](https://github.com/andypgray/resharper-cli-mcp/blob/main/src/Zphil.ReSharperCli/Resources/configuration-guide.md) (`resharper://guides/configuration`) covers settings layers, cleanup profiles, and keeping a deliberate style from being reverted.
 

@@ -56,16 +56,17 @@ public sealed partial class IconSiteTests
             $"assets/{iconFile} must exist for the pack to include it.");
     }
 
-    [Fact]
-    public void CursorManifestLogo_NamesACommittedRender()
+    [Theory]
+    [InlineData(".cursor-plugin/plugin.json", "/logo")]
+    [InlineData("plugin.json", "/extensions/com.openai/interface/composerIcon")]
+    [InlineData("plugin.json", "/extensions/com.openai/interface/logo")]
+    public void PluginIcon_NamesACommittedRender(string manifestPath, string jsonPointer)
     {
-        // The path is repo-relative, and Cursor resolves it against raw.githubusercontent.
-        string? logo = RepoManifest.ReadString(".cursor-plugin/plugin.json", "/logo");
+        string? icon = RepoManifest.ReadString(manifestPath, jsonPointer);
 
-        string path = logo.ShouldNotBeNull(".cursor-plugin/plugin.json is the only manifest that can carry a logo.");
+        string path = icon.ShouldNotBeNull($"{manifestPath}{jsonPointer} must name an icon.");
         File.Exists(Path.Combine(RepoRoot.Location, path)).ShouldBeTrue(
-            $"{path} must be committed: a listing importer fetches this path from the repository and "
-            + "renders nothing when it 404s.");
+            $"{manifestPath}{jsonPointer} refers to a missing icon at {path}.");
     }
 
     /// <summary>

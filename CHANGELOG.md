@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `llms-install.md` gives the commands that install the server as a Codex plugin and update it, beside
+  `codex mcp add`. Codex starts a plugin's server outside the project, so each call needs an absolute
+  `solutionPath`.
 - The results of `resharper_inspect` and `resharper_cleanup` open with a `WARNING:` when the settings file the
   default cleanup profile is read from exists and cannot be read. `jb` can finish a run without such a file: it
   exited 0 with none of the file's settings applied for one with merge conflict markers, a locked one and a link
@@ -48,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next call reads it again.
 - The server instructions and the Claude Desktop bundle's description no longer say that a cleanup never
   changes behavior. The instructions say to re-build where the result carries the note above.
+- The server instructions fit in 1,000 bytes, down from the 1,200 they were held to. Codex keeps that much of
+  the instructions of a server installed as a plugin and drops the rest, where the pointers to both guides are.
 - Each log entry's opening line carries the id of the server process that wrote it, in a new column after the
   session id: `[timestamp] [level] [session] [pid] [run] [source] message`. One client session can have
   several server processes, one after another across a reconnect or two at once, and each numbers its runs
@@ -56,6 +61,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A server started inside its plugin's own directory no longer takes a solution it finds there. A host that
+  follows the Agent Plugins specification, Codex among them, starts a plugin's server in that directory unless
+  the plugin names one below it, and the directory holds a copy of this repository. A call that named no solution
+  was resolved to the copy's `Zphil.ReSharperCli.slnx`, so its result described this server's code rather than
+  the caller's, and the pre-warm analysed the copy. A call that gives no absolute path fails there, before `jb`
+  runs on a solution, and the error says to pass one as `solutionPath`. This holds in the directory the host names
+  in `PLUGIN_ROOT` and in every directory below it; a server started anywhere else is unaffected.
+- The Codex plugin starts on a machine whose only .NET SDK is newer than 10. `dotnet dnx` runs under the nearest
+  `global.json`, and the plugin's directory carries the one that pins this repository's build to SDK 10, so with
+  only SDK 11 the launcher stopped at `A compatible .NET SDK was not found` (reproduced 2026-12-30 with SDK
+  11.0.100). `mcp.json` now starts the server in the plugin's `launch` directory, whose own `global.json` accepts
+  SDK 10.0.100 or later. A relative `JB_SETTINGS_PATH` or `JB_CACHE_HOME` resolves against that directory, so give
+  the plugin absolute paths.
+- The root `plugin.json` declares the release version. Codex reports that field for an installed plugin and
+  reads a manifest without one as `1.0.0`, so every release was listed under that version.
 - The reclaim of a deleted checkout's cache leaves alone a path on a removable volume that is not mounted.
   macOS removes `/Volumes/<name>` on unmount and Linux removes the mount point under `/media` or `/run/media`,
   so an unplugged drive listed exactly as a deleted checkout does, and its cache was deleted 24 hours after

@@ -188,6 +188,127 @@ public sealed class ConfigResolverTests : IDisposable
         exception.Message.ShouldContain("No .sln or .slnx file found in");
     }
 
+    // The working directory spelled from itself: as it is, with a dot segment to collapse, and as its parent.
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    public async Task ResolveAsync_WorkingDirectoryInPluginRoot_RefusesTheSolutionThere(string rootFromWorkingDirectory)
+    {
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", Path.Combine(_environment.CurrentDirectory, rootFromWorkingDirectory));
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync(null, Ct));
+
+        exception.Message.ShouldBe(PluginDirectoryRefusal());
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RelativeOverrideInPluginRoot_IsRefusedThoughItNamesAFile()
+    {
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync("Plugin.slnx", Ct));
+
+        exception.Message.ShouldBe(PluginDirectoryRefusal());
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RelativeSolutionVariableInPluginRoot_IsRefusedThoughItNamesAFile()
+    {
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory);
+        _environment.SetVariable("JB_SOLUTION_PATH", "Plugin.slnx");
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync(null, Ct));
+
+        exception.Message.ShouldBe(PluginDirectoryRefusal());
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AbsoluteOverrideInPluginRoot_UsesIt()
+    {
+        string project = _environment.CreateCheckout("Project.sln");
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(project, Ct);
+
+        config.SolutionPath.ShouldBe(project);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AbsoluteSolutionVariableInPluginRoot_UsesIt()
+    {
+        string project = _environment.CreateCheckout("Project.sln");
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory);
+        _environment.SetVariable("JB_SOLUTION_PATH", project);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SolutionPath.ShouldBe(project);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RelativeOverrideOverAnAbsoluteVariableInPluginRoot_IsRefused()
+    {
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory);
+        _environment.SetVariable("JB_SOLUTION_PATH", _environment.CreateCheckout("Project.sln"));
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync("Plugin.slnx", Ct));
+
+        exception.Message.ShouldBe(PluginDirectoryRefusal());
+    }
+
+    [Fact]
+    public async Task ResolveAsync_AbsoluteOverrideOverARelativeVariableInPluginRoot_UsesTheOverride()
+    {
+        string project = _environment.CreateCheckout("Project.sln");
+        _environment.PlantSolution("Plugin.slnx");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory);
+        _environment.SetVariable("JB_SOLUTION_PATH", "Plugin.slnx");
+
+        ResolvedConfig config = await _resolver.ResolveAsync(project, Ct);
+
+        config.SolutionPath.ShouldBe(project);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_PluginRootBelowTheWorkingDirectory_DiscoversTheSolution()
+    {
+        string planted = _environment.PlantSolution("App.sln");
+        _environment.SetVariable("PLUGIN_ROOT", Path.Combine(_environment.CurrentDirectory, "plugin"));
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SolutionPath.ShouldBe(planted);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_PluginRootSharingOnlyANamePrefix_DiscoversTheSolution()
+    {
+        string planted = _environment.PlantSolution("App.sln");
+        _environment.SetVariable("PLUGIN_ROOT", _environment.CurrentDirectory[..^1]);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SolutionPath.ShouldBe(planted);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_EmptyPluginRoot_DiscoversTheSolution()
+    {
+        string planted = _environment.PlantSolution("App.sln");
+        _environment.SetVariable("PLUGIN_ROOT", string.Empty);
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SolutionPath.ShouldBe(planted);
+    }
+
     [Fact]
     public async Task ResolveAsync_AdjacentDotSettingsExists_IsPreferred()
     {
@@ -920,5 +1041,13 @@ public sealed class ConfigResolverTests : IDisposable
         if (OperatingSystem.IsMacOS()) return Path.Combine(home, "Library", "Application Support", "JetBrains", "Shared", "vAny");
 
         return Path.Combine(home, ".local", "share", "JetBrains", "Shared", "vAny");
+    }
+
+    /// <summary>Returns the refusal a server gets that runs in its plugin's own directory.</summary>
+    private string PluginDirectoryRefusal()
+    {
+        return $"The server was started in its plugin's own directory (\"{_environment.CurrentDirectory}\"), not in your project, "
+               + "so it cannot discover a solution or resolve a relative path to one.\n"
+               + "Pass the absolute path of your .sln or .slnx as solutionPath on every call.";
     }
 }

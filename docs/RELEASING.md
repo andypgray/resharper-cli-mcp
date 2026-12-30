@@ -53,14 +53,13 @@ Every version site must agree or the release stops at step 1:
 | [`.claude-plugin/plugin.json`](../.claude-plugin/plugin.json) | `.version` | What makes Claude Code offer an installed plugin the update. |
 | `.claude-plugin/plugin.json` | the `Zphil.ReSharperCli@<version>` `dnx` argument | The server a plugin user actually runs. |
 | [`mcp.json`](../mcp.json) | the `Zphil.ReSharperCli@<version>` `dnx` argument | The same, for Agent Plugins hosts. |
+| [`plugin.json`](../plugin.json) | `.version` | The version Codex reports for an installed plugin, and the name of the directory it caches the install under. Codex reads a missing version as `1.0.0`. The launcher is in `mcp.json`. |
 | [`.cursor-plugin/plugin.json`](../.cursor-plugin/plugin.json) | `.version` | The version a cursor.directory listing shows. It has no launcher — Cursor reads that from `mcp.json` — but cursor.directory imports a missing version as `1.0.0`, so the choice here is between a right version and a wrong one. |
 | [`gemini-extension.json`](../gemini-extension.json) | `.version` | The version the Gemini CLI reports for an installed extension. |
 | `gemini-extension.json` | the `Zphil.ReSharperCli@<version>` `dnx` argument | The server a Gemini CLI user actually runs. |
 | [`mcpb/manifest.json`](../mcpb/manifest.json) | `.version` | What Claude Desktop reports for an installed bundle, and compares a newer download against. `pack.sh` names the archive from the csproj, so a drifted field ships a file called one version declaring another. |
 
 The two `.claude-plugin/plugin.json` fields are one decision, not two: Claude Code ships an installed plugin an update only when its `version` changes, so a pin that moves under a frozen `version` reaches new installs and no existing one.
-
-One manifest stays off this table on purpose. The root [`plugin.json`](../plugin.json) declares no `version` at all: the Agent Plugins schema makes the field optional, and the launcher beside it in `mcp.json` is what a host installs, so a version there would be another number to keep in step for nothing.
 
 `VersionSiteTests` holds this same set on every PR, so a drifted site usually goes red before a tag exists. Check them by hand before tagging:
 
@@ -70,6 +69,7 @@ jq -r '.version, .packages[0].version' .mcp/server.json
 jq -r '.version' .claude-plugin/plugin.json
 jq -r '.mcpServers[].args[] | select(startswith("Zphil.ReSharperCli@")) | ltrimstr("Zphil.ReSharperCli@")' .claude-plugin/plugin.json
 jq -r '.mcpServers[].args[] | select(startswith("Zphil.ReSharperCli@")) | ltrimstr("Zphil.ReSharperCli@")' mcp.json
+jq -r '.version' plugin.json
 jq -r '.version' .cursor-plugin/plugin.json
 jq -r '.version' gemini-extension.json
 jq -r '.mcpServers[].args[] | select(startswith("Zphil.ReSharperCli@")) | ltrimstr("Zphil.ReSharperCli@")' gemini-extension.json

@@ -138,6 +138,25 @@ Inside Rider, the IDE already gives its agents the inspection results, so the se
 codex mcp add resharper -- resharper-cli-mcp
 ```
 
+Codex can also install the server as a plugin, from the marketplace file in this repository. The plugin starts a
+pinned release through `dotnet dnx`, with no `dotnet tool install` of the server; `jb` is still yours to install:
+
+```bash
+codex plugin marketplace add andypgray/resharper-cli-mcp
+codex plugin add resharper-cli-mcp@resharper-cli-mcp
+```
+
+Codex starts a plugin's server inside the plugin's own directory, not in your project, so the server cannot
+discover your solution. Have the agent pass the solution's absolute path as `solutionPath` on every call, for
+example through a line in the project's `AGENTS.md`, or use `codex mcp add` instead. The plugin
+needs the .NET 10 SDK or later.
+
+To move an installed plugin to the latest release:
+
+```bash
+codex plugin marketplace upgrade resharper-cli-mcp
+```
+
 ### Cline
 
 Open the MCP Servers panel, choose Configure MCP Servers to open `cline_mcp_settings.json`, and add:
@@ -176,7 +195,8 @@ or several, name one with `JB_SOLUTION_PATH` in the client config's `env` block:
 }
 ```
 
-Discovery is top level only, with no walk up to a parent directory. The `solutionPath` tool argument
+Discovery is top level only, with no walk up to a parent directory. It is off inside a plugin's own
+directory, where Codex starts a plugin's server: pass an absolute `solutionPath` there. The `solutionPath` tool argument
 overrides both for a single call. The other environment variables are listed under
 [Configuration](README.md#configuration) in the README.
 

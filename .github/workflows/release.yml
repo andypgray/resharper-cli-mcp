@@ -55,7 +55,7 @@ jobs:
       # top-level `version` and the package entry's `version`), BOTH in
       # .claude-plugin/plugin.json (its `version`, and the version its dnx argument
       # pins), the dnx pin in the root mcp.json the Agent Plugins hosts read, the
-      # `version` in .cursor-plugin/plugin.json, BOTH in gemini-extension.json (its
+      # `version` in the root plugin.json, the `version` in .cursor-plugin/plugin.json, BOTH in gemini-extension.json (its
       # `version`, and its own dnx pin), and the `version` in mcpb/manifest.json, which
       # travels inside the Claude Desktop bundle packed further down. Any mismatch fails
       # the release before anything is pushed. jq ships on the ubuntu-latest runner.
@@ -65,8 +65,8 @@ jobs:
       # The two plugin fields move together or the pin never reaches anyone: Claude Code
       # ships an installed plugin updates only when the manifest `version` changes, so a
       # frozen `version` would leave every existing install on its install-time pin. The
-      # root plugin.json deliberately declares no version — its launcher lives in
-      # mcp.json — so there is nothing to check there and a test pins that absence.
+      # root plugin.json carries no launcher, which lives in mcp.json, but Codex reports its
+      # `version` for an installed plugin and reads a missing one as "1.0.0".
       # .cursor-plugin/plugin.json carries no launcher and so has only the one field, but
       # it is checked because cursor.directory's importer substitutes "1.0.0" for a
       # missing version: the choice there is between a right version and a wrong one.
@@ -93,11 +93,12 @@ jobs:
           PLUGIN_TOP=$(jq -r '.version' .claude-plugin/plugin.json)
           PLUGIN_PIN=$(dnx_pin .claude-plugin/plugin.json)
           MCP_PIN=$(dnx_pin mcp.json)
+          ROOT_TOP=$(jq -r '.version' plugin.json)
           CURSOR_TOP=$(jq -r '.version' .cursor-plugin/plugin.json)
           GEMINI_TOP=$(jq -r '.version' gemini-extension.json)
           GEMINI_PIN=$(dnx_pin gemini-extension.json)
           MCPB_TOP=$(jq -r '.version' mcpb/manifest.json)
-          echo "tag=$TAG csproj=$CSPROJ server.json/.version=$SERVER_TOP server.json/.packages[0].version=$SERVER_PKG plugin.json/.version=$PLUGIN_TOP plugin.json/dnx-pin=$PLUGIN_PIN mcp.json/dnx-pin=$MCP_PIN .cursor-plugin/plugin.json/.version=$CURSOR_TOP gemini-extension.json/.version=$GEMINI_TOP gemini-extension.json/dnx-pin=$GEMINI_PIN mcpb/manifest.json/.version=$MCPB_TOP"
+          echo "tag=$TAG csproj=$CSPROJ server.json/.version=$SERVER_TOP server.json/.packages[0].version=$SERVER_PKG plugin.json/.version=$PLUGIN_TOP plugin.json/dnx-pin=$PLUGIN_PIN mcp.json/dnx-pin=$MCP_PIN root-plugin.json/.version=$ROOT_TOP .cursor-plugin/plugin.json/.version=$CURSOR_TOP gemini-extension.json/.version=$GEMINI_TOP gemini-extension.json/dnx-pin=$GEMINI_PIN mcpb/manifest.json/.version=$MCPB_TOP"
           rc=0
           [ "$CSPROJ" = "$TAG" ]     || { echo "::error::csproj <Version> ($CSPROJ) != tag ($TAG)"; rc=1; }
           [ "$SERVER_TOP" = "$TAG" ] || { echo "::error::server.json .version ($SERVER_TOP) != tag ($TAG)"; rc=1; }
@@ -105,6 +106,7 @@ jobs:
           [ "$PLUGIN_TOP" = "$TAG" ] || { echo "::error::.claude-plugin/plugin.json .version ($PLUGIN_TOP) != tag ($TAG) — an unchanged version ships no update"; rc=1; }
           [ "$PLUGIN_PIN" = "$TAG" ] || { echo "::error::.claude-plugin/plugin.json dnx pin ($PLUGIN_PIN) != tag ($TAG) — empty means the launcher is unpinned"; rc=1; }
           [ "$MCP_PIN" = "$TAG" ]    || { echo "::error::mcp.json dnx pin ($MCP_PIN) != tag ($TAG) — empty means the launcher is unpinned"; rc=1; }
+          [ "$ROOT_TOP" = "$TAG" ]   || { echo "::error::root plugin.json .version ($ROOT_TOP) != tag ($TAG) — Codex reads a missing one as 1.0.0"; rc=1; }
           [ "$CURSOR_TOP" = "$TAG" ] || { echo "::error::.cursor-plugin/plugin.json .version ($CURSOR_TOP) != tag ($TAG) — a missing one is imported as 1.0.0"; rc=1; }
           [ "$GEMINI_TOP" = "$TAG" ] || { echo "::error::gemini-extension.json .version ($GEMINI_TOP) != tag ($TAG)"; rc=1; }
           [ "$GEMINI_PIN" = "$TAG" ] || { echo "::error::gemini-extension.json dnx pin ($GEMINI_PIN) != tag ($TAG) — empty means the launcher is unpinned"; rc=1; }

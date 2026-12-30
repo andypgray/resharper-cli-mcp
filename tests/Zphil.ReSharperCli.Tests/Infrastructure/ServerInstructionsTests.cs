@@ -20,10 +20,11 @@ public sealed class ServerInstructionsTests
     [Fact]
     public void Text_StaysWithinTheResidentTokenBudget()
     {
-        // The design budget, well below the client's truncation cap: Claude Code cuts server instructions at
-        // 2,048 characters before 2.1.296 and at 4,096 from it, which would drop the tail, guide signposts
-        // included. Only cross-tool routing that no single schema can state belongs here.
-        Encoding.UTF8.GetByteCount(ServerInstructions.Text).ShouldBeLessThanOrEqualTo(1200);
+        // The tightest cap among the clients: Codex keeps 1,000 bytes of the instructions of a server installed
+        // as a plugin (measured 2026-12-30 with codex-cli 0.177.4), and the cut would drop the tail, guide
+        // signposts included. Claude Code cuts at 2,048 characters before 2.1.296 and at 4,096 from it. Only
+        // cross-tool routing that no single schema can state belongs here.
+        Encoding.UTF8.GetByteCount(ServerInstructions.Text).ShouldBeLessThanOrEqualTo(1000);
     }
 
     [Fact]

@@ -37,15 +37,25 @@ public sealed class VersionSiteTests
         + "field is the only thing standing between the listing and a version this project has not shipped "
         + "since its first release. A stale one is the same defect, quieter.";
 
+    private const string AgentPluginRationale =
+        "Codex reports the root manifest's version for an installed plugin and names its cache directory after "
+        + "it, and reads a manifest that declares none as 1.0.0. One that does not follow the csproj <Version> "
+        + "names a release this is not.";
+
     private const string McpbRationale =
         "The bundle's own version is what Claude Desktop reports for an installed extension and what it "
         + "compares a newer download against, and mcpb/pack.sh names the archive from the csproj. A field "
         + "that does not follow the csproj <Version> ships a file called one version declaring another.";
 
+    /// <summary>Gets each manifest that starts the server by fetching it from NuGet.</summary>
+    /// <remarks>The Claude Desktop bundle's manifest is not one: it starts the server it carries.</remarks>
+    public static TheoryData<string> NuGetLaunchers => new(".claude-plugin/plugin.json", "mcp.json", "gemini-extension.json");
+
     [Theory]
     [InlineData(".mcp/server.json", "/version", RegistryRationale)]
     [InlineData(".mcp/server.json", "/packages/0/version", RegistryRationale)]
     [InlineData(".claude-plugin/plugin.json", "/version", PluginRationale)]
+    [InlineData("plugin.json", "/version", AgentPluginRationale)]
     [InlineData(".cursor-plugin/plugin.json", "/version", CursorRationale)]
     [InlineData("gemini-extension.json", "/version", GeminiRationale)]
     [InlineData("mcpb/manifest.json", "/version", McpbRationale)]
@@ -59,9 +69,7 @@ public sealed class VersionSiteTests
     }
 
     [Theory]
-    [InlineData(".claude-plugin/plugin.json")]
-    [InlineData("mcp.json")]
-    [InlineData("gemini-extension.json")]
+    [MemberData(nameof(NuGetLaunchers))]
     public void DnxLauncher_PinsThePackageToTheCsprojVersion(string manifestPath)
     {
         string declaredVersion = ShouldDeclareCsprojVersion();
@@ -78,22 +86,6 @@ public sealed class VersionSiteTests
             declaredVersion,
             $"The dnx pin in {manifestPath} is a version site: it rolls with the csproj <Version>, and "
             + "release.yml fails the tag when it has not.");
-    }
-
-    /// <summary>The root Agent Plugins manifest carries no <c>version</c>, so it is not a version site.</summary>
-    /// <remarks>
-    ///     The schema makes the field optional, and a manifest that declares one becomes another number to keep
-    ///     in step for nothing. Adding the field here means adding a row to
-    ///     <see cref="ManifestVersionField_MatchesTheCsprojVersion" /> in the same edit.
-    /// </remarks>
-    [Fact]
-    public void RootAgentPluginManifest_DeclaresNoVersion()
-    {
-        bool declaresVersion = RepoManifest.Has("plugin.json", "/version");
-
-        declaresVersion.ShouldBeFalse(
-            "The root plugin.json is deliberately not a version site: its launcher lives in mcp.json, "
-            + "which is pinned. A version here would drift silently, since nothing installs from it.");
     }
 
     /// <summary>

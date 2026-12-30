@@ -63,6 +63,7 @@ public sealed class RespectfulWrappingTests
     /// </summary>
     [Theory]
     [InlineData("plugin.json", "/description")]
+    [InlineData("plugin.json", "/extensions/com.openai/interface/longDescription")]
     [InlineData(".claude-plugin/plugin.json", "/description")]
     [InlineData(".claude-plugin/marketplace.json", "/description")]
     [InlineData(".claude-plugin/marketplace.json", "/plugins/0/description")]

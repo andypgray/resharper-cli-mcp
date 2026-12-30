@@ -157,7 +157,8 @@ public sealed class ResharperResourcesTests
     // The variables that configure the server, hardcoded because the product spells these in several
     // places with no single list to reflect over, so a variable added to the product needs a row here too.
     // MAX_MCP_OUTPUT_TOKENS is set by the MCP client rather than the user, and still needs documenting because
-    // it is what caps a truncated result.
+    // it is what caps a truncated result. PLUGIN_ROOT is set by a plugin host, and decides whether a call that
+    // names no solution can find one.
     [Theory]
     [InlineData("JB_SOLUTION_PATH")]
     [InlineData("JB_SETTINGS_PATH")]
@@ -170,6 +171,7 @@ public sealed class ResharperResourcesTests
     [InlineData("RESHARPER_MCP_CLEANUP_FILTER")]
     [InlineData("RESHARPER_MCP_LOG_LEVEL")]
     [InlineData("MAX_MCP_OUTPUT_TOKENS")]
+    [InlineData("PLUGIN_ROOT")]
     public void SetupGuide_DocumentsEveryEnvironmentVariable(string variable)
     {
         // The always-resident server instructions name no variable, so the setup guide is the one

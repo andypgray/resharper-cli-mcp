@@ -56,6 +56,14 @@ filter you pass" below); discovery at level 3 never picks a filter. Level 3 fail
 `JB_SOLUTION_PATH`. So a solution one directory below the server's working directory, or a directory
 holding two `.sln` files, needs one of the first two levers — discovery will not find it on its own.
 
+A server started inside its plugin's own directory takes neither level 3 nor a relative path at levels 1 and 2. A
+host that follows the Agent Plugins specification, Codex among them, starts a plugin's server there rather than
+in your project, and that directory holds a copy of this server's repository, solution included. The host names
+it in `PLUGIN_ROOT`. While the working directory is that directory or one below it, a call that gives no
+absolute path fails with an error that says so: pass the absolute path of the solution as `solutionPath` on
+every call. Without an absolute `JB_SOLUTION_PATH`, the pre-warm that starts when a client connects has no
+solution to warm there.
+
 `jb` is probed again only when its files change, as described above. Everything else — the solution, its
 settings file, and the cleanup profile that file declares — is resolved fresh on every call, so adding or
 editing a `.sln.DotSettings` takes effect on the next call rather than after a client restart.
@@ -761,6 +769,7 @@ something `jb` itself is told; the `RESHARPER_MCP_` ones govern this server's ow
 | `RESHARPER_MCP_CLEANUP_FILTER` | Set to `off` to have every cleanup load the solution as it was given, with no solution filter of its files' projects written by the server — see "What a cleanup loads" above. The spellings that turn `RESHARPER_MCP_PREWARM` off turn this off too; any other value, and unset, leaves the filter on. |
 | `RESHARPER_MCP_LOG_LEVEL` | Minimum level for the file log (default `Warning`). Accepts Serilog or Microsoft level names; anything unrecognised falls back to `Warning`. Set it to `Information` to record what each call did to the cache — see "Logs" below. |
 | `MAX_MCP_OUTPUT_TOKENS` | Set by the MCP client, not by you — the output budget above. |
+| `PLUGIN_ROOT` | Set by a plugin host, not by you — the plugin's own directory, where the server discovers no solution. See "Which solution a call runs against" above. |
 
 ## Logs
 

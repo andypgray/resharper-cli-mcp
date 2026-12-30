@@ -38,17 +38,6 @@ internal static class RepoManifest
         return value.Clone();
     }
 
-    /// <summary>
-    ///     Determines whether the manifest has anything at <paramref name="jsonPointer" />, JSON <c>null</c>
-    ///     included.
-    /// </summary>
-    public static bool Has(string manifestPath, string jsonPointer)
-    {
-        using JsonDocument document = Parse(manifestPath);
-
-        return TryResolve(document.RootElement, jsonPointer, out _);
-    }
-
     private static JsonDocument Parse(string manifestPath)
     {
         string manifest = RepoRoot.ReadText(manifestPath);

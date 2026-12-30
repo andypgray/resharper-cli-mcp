@@ -25,7 +25,7 @@
              than the 128 px NuGet recommends for the listing itself, so the 512 render is what ships.
              Still no JetBrains brand asset: the mark is original. -->
         <PackageIcon>icon-512.png</PackageIcon>
-        <PackageTags>resharper;inspectcode;cleanupcode;code-cleanup;static-analysis;code-quality;mcp;model-context-protocol;csharp;dotnet-tool;claude;cursor;copilot;ai</PackageTags>
+        <PackageTags>resharper;inspectcode;cleanupcode;code-cleanup;static-analysis;code-quality;mcp;model-context-protocol;csharp;dotnet-tool;claude;codex;openai-codex;cursor;copilot;ai</PackageTags>
         <PackageProjectUrl>https://github.com/andypgray/resharper-cli-mcp</PackageProjectUrl>
         <RepositoryUrl>https://github.com/andypgray/resharper-cli-mcp</RepositoryUrl>
         <RepositoryType>git</RepositoryType>

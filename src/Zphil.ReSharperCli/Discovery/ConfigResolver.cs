@@ -195,6 +195,18 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
 
     private SolutionResolution ResolveSolutionPath(string? solutionPathOverride, bool overrideMayBeMissing)
     {
+        string? envPath = EmptyToNull(environment.GetVariable("JB_SOLUTION_PATH"));
+
+        // An Agent Plugins host starts the server in the plugin's directory or in one below it, and the plugin is
+        // a copy of this repository. A path resolved from there, or a solution discovered there, is this server's
+        // own solution, and a run against it would read as a run against the caller's.
+        string? namedPath = solutionPathOverride ?? envPath;
+        if (!Path.IsPathFullyQualified(namedPath ?? string.Empty) && RunsInPluginDirectory())
+            throw new UserErrorException(
+                $"The server was started in its plugin's own directory (\"{environment.CurrentDirectory}\"), not in your project, "
+                + "so it cannot discover a solution or resolve a relative path to one.\n"
+                + "Pass the absolute path of your .sln or .slnx as solutionPath on every call.");
+
         if (solutionPathOverride is not null)
         {
             // Resolved against the working directory on both branches, so the string a reclaim hashes is the
@@ -207,8 +219,7 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
             return new SolutionResolution(resolved, "from the solutionPath argument, which names no existing file");
         }
 
-        string? envPath = environment.GetVariable("JB_SOLUTION_PATH");
-        if (!string.IsNullOrEmpty(envPath))
+        if (envPath is not null)
         {
             string resolved = Path.GetFullPath(envPath, environment.CurrentDirectory);
             if (!File.Exists(resolved)) throw new UserErrorException($"JB_SOLUTION_PATH is set to \"{envPath}\" but the file does not exist.");
@@ -217,6 +228,24 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
         }
 
         return new SolutionResolution(DiscoverSolutionInCurrentDirectory(), "discovered in the working directory");
+    }
+
+    /// <summary>
+    ///     Determines whether the working directory is the one <c>PLUGIN_ROOT</c> names, or is below it. A plugin
+    ///     host sets the variable for each server it starts.
+    /// </summary>
+    /// <remarks>
+    ///     The two are compared as text with no symbolic link followed. The Agent Plugins specification has the
+    ///     host resolve the links in <c>PLUGIN_ROOT</c>; one that leaves a link in it reads as another directory.
+    /// </remarks>
+    private bool RunsInPluginDirectory()
+    {
+        string? pluginRoot = EmptyToNull(environment.GetVariable("PLUGIN_ROOT"));
+        if (pluginRoot is null) return false;
+
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(pluginRoot, environment.CurrentDirectory));
+        string workingDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(environment.CurrentDirectory));
+        return SolutionModel.PathComparer.Equals(root, workingDirectory) || SolutionModel.Contains(root, workingDirectory);
     }
 
     private string DiscoverSolutionInCurrentDirectory()

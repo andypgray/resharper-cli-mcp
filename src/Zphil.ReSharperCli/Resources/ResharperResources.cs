@@ -35,7 +35,8 @@ internal sealed class ResharperResources
     private const string SetupGuideDescription =
         "How to run this server and diagnose a failing call: installing and locating jb (PATH, then "
         + "~/.dotnet/tools), which solution a call runs against (the solutionPath argument, JB_SOLUTION_PATH, "
-        + "then a single .sln/.slnx in the working directory with no parent walk), why the first call is slow, "
+        + "then a single .sln/.slnx in the working directory with no parent walk, except in a plugin's own directory), "
+        + "why the first call is slow, "
         + "the run cap (this server's own, and raisable) and why calls against one solution queue, how "
         + "MAX_MCP_OUTPUT_TOKENS caps output, how a reduced result differs from a truncated one and how to "
         + "get the complete itemised findings written to a file instead, the "

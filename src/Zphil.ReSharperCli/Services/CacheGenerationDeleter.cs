@@ -13,9 +13,10 @@ internal static class CacheGenerationDeleter
     ///     between attempts.
     /// </summary>
     /// <remarks>
-    ///     <see cref="ProcessRunner" /> waits only a bounded time for a killed <c>jb</c> tree to be reaped and
-    ///     then rethrows anyway, so a caller that cancelled a pre-warm can be handed the lease while that tree
-    ///     is still alive holding memory-mapped cache files. Those handles go within a moment or they do not go
+    ///     <see cref="ProcessRunner" /> waits only a bounded time for the <c>jb</c> it killed and not at all for
+    ///     the processes that <c>jb</c> started, and then rethrows anyway, so a caller that cancelled a pre-warm
+    ///     can be handed the lease while any of them is still alive holding memory-mapped cache files.
+    ///     Those handles go within a moment or they do not go
     ///     at all, so a few hundred milliseconds turns the common case into a clean drop while an undeletable
     ///     directory still reaches the report in well under a second.
     /// </remarks>

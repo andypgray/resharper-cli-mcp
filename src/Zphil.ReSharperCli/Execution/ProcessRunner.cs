@@ -14,7 +14,9 @@ namespace Zphil.ReSharperCli.Execution;
 ///         It logs the mechanics of a spawn (the command line, the wall clock, the exit code, a tree killed or
 ///         an output drain cut at the cap) at <c>Debug</c>, because this layer cannot tell one spawn from
 ///         another: a <c>jb inspectcode</c> the user is waiting on and a <c>jb inspectcode --version</c> probe
-///         arrive here identically, and an <c>Information</c> line here would report the probe as a run.
+///         arrive here identically, and an <c>Information</c> line here would report the probe as a run. A tree
+///         kill that fails is logged at <c>Warning</c> whichever spawn it was, since a process may be left
+///         running.
 ///     </para>
 ///     <para>
 ///         <see cref="ChildProcessLifetime" /> owns the spawn itself, so that a child cannot outlive this
@@ -44,10 +46,12 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
     private const int MaxCarriedLineChars = 8192;
 
     /// <summary>
-    ///     How long a killed process tree is given to be reaped before this gives up on it and unwinds.
+    ///     How long, after the kill of its tree, the process this started is given to exit before this gives
+    ///     up on it and unwinds.
     /// </summary>
     /// <remarks>
-    ///     A cancelled run holds its cache-generation lease until the reap ends or this runs out.
+    ///     The wait is for that one process, and the processes it started are not waited for. A cancelled run
+    ///     holds its cache-generation lease until the wait ends or this runs out.
     /// </remarks>
     internal static readonly TimeSpan KilledTreeReapBudget = TimeSpan.FromSeconds(5);
 
@@ -59,6 +63,10 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
         CancellationToken cancellationToken,
         Action<string>? onOutputLine = null)
     {
+        // Before anything is started: without this, a caller that cancelled on its way here would have a
+        // child forked only to be tree-killed and reaped.
+        cancellationToken.ThrowIfCancellationRequested();
+
         SpawnCommand command = childLifetime.Rewrite(fileName, arguments);
 
         ProcessStartInfo startInfo = new()
@@ -107,9 +115,16 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
             }
             catch (OperationCanceledException)
             {
-                KillTree(process);
+                // Read once, before the kill and the reap: read after them, a caller cancelling while a capped
+                // run's process is waited for would turn the cap into a cancellation.
+                bool cancelledByCaller = cancellationToken.IsCancellationRequested;
+                string reason = cancelledByCaller ? "cancelled by its caller" : $"the {DurationFormatter.Format(timeout)} cap";
 
-                // Brief reap so the killed tree is cleaned up and the pipe readers reach EOF.
+                Exception? killFailure = TryKillTree(process);
+
+                // A brief wait for the process this started, so that it is reaped and the pipe readers can reach
+                // EOF. Its descendants are not waited for, and one that holds a pipe open keeps a reader from
+                // EOF until the finally below cuts it.
                 try
                 {
                     await process.WaitForExitAsync(CancellationToken.None).WaitAsync(KilledTreeReapBudget).ConfigureAwait(false);
@@ -119,17 +134,29 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
                     // The reap itself timed out or faulted; nothing more we can usefully do.
                 }
 
-                // Both endings say the tree was killed, and which of the two it was matters: a caller standing a
-                // speculative pass down looks nothing like a run that ran out of budget, and only this frame can
-                // still tell them apart.
-                logger.LogDebug(
-                    "Killed the {FileName} process tree after {ElapsedMs} ms — {Reason}",
-                    fileName,
-                    elapsed.ElapsedMilliseconds,
-                    cancellationToken.IsCancellationRequested ? "cancelled by its caller" : $"the {DurationFormatter.Format(timeout)} cap");
+                if (killFailure is null)
+                    logger.LogDebug(
+                        "Killed the {FileName} process tree after {ElapsedMs} ms — {Reason}",
+                        fileName,
+                        elapsed.ElapsedMilliseconds,
+                        reason);
+                else
+                    logger.LogWarning(
+                        killFailure,
+                        "Could not kill the whole {FileName} process tree after {ElapsedMs} ms — {Reason}; a process it started may still be running",
+                        fileName,
+                        elapsed.ElapsedMilliseconds,
+                        reason);
 
                 // External cancellation (the caller's token) propagates as a normal OperationCanceledException.
-                if (cancellationToken.IsCancellationRequested) throw;
+                if (cancelledByCaller) throw;
+
+                // Not a ProcessTimeoutException: that type reads as a run that was stopped, so a pre-warm could
+                // start beside a process that may still be running.
+                if (killFailure is not null)
+                    throw new ProcessKillFailedException(
+                        $"'{fileName}' timed out after {DurationFormatter.Format(timeout)}, and its process tree could not be killed: a process it started may still be running.",
+                        killFailure);
 
                 throw new ProcessTimeoutException($"'{fileName}' timed out after {DurationFormatter.Format(timeout)}.");
             }
@@ -291,7 +318,16 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
         carry.Append(text.Length <= room ? text : text[..room]);
     }
 
-    private static void KillTree(Process process)
+    /// <summary>
+    ///     Kills the process tree, and returns the failure when it could not, or <see langword="null" /> when
+    ///     it did.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="Process.Kill(bool)" /> throws when it could not end the whole tree. Returned rather than
+    ///     thrown, so that the caller still waits for the process it started and reports the cap or the
+    ///     cancellation the run ended on.
+    /// </remarks>
+    private static Exception? TryKillTree(Process process)
     {
         try
         {
@@ -301,5 +337,11 @@ internal sealed class ProcessRunner(ChildProcessLifetime childLifetime, ILogger<
         {
             // The process already exited between the timeout firing and this kill — nothing to do.
         }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+
+        return null;
     }
 }

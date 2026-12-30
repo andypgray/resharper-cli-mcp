@@ -317,11 +317,11 @@ public sealed class CacheTransplanterTests : IDisposable
     public void DefaultDonorLockPatience_OutlastsTheReapOfARunTheCallerItselfKilled()
     {
         // A donor's lease can be held by a run on its way out: a pass another server process has just
-        // cancelled, which JbRunSlot cannot make this caller wait for. That lease drops only once the killed
-        // tree has been reaped, so a patience shorter than the reap budget silently declines the donor and
-        // takes the cold run the seeding exists to avoid. Pinned as the relationship between the two
-        // constants, because that is the invariant and a timing test would catch its loss only by luck; a
-        // duration assertion would restate one of them and say nothing about why.
+        // cancelled, which JbRunSlot cannot make this caller wait for. Where its jb was running, that lease
+        // drops only once the wait for the killed jb is over, so a patience shorter than the reap budget
+        // can cost the caller the seed and force a cold run. Pinned as the
+        // relationship between the two constants, because that is the invariant and a timing test would catch
+        // its loss only by luck; a duration assertion would restate one of them and say nothing about why.
         CacheTransplanter.DefaultDonorLockPatience.ShouldBeGreaterThanOrEqualTo(ProcessRunner.KilledTreeReapBudget);
     }
 

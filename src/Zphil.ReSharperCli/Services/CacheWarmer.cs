@@ -61,7 +61,7 @@ internal sealed class CacheWarmer(
     internal static readonly TimeSpan RecentlyWarmWindow = TimeSpan.FromHours(1);
 
     /// <summary>
-    ///     Long enough for a killed <c>jb</c> tree to be reaped within
+    ///     Long enough for the wait for a killed <c>jb</c> to run out its
     ///     <see cref="ProcessRunner.KilledTreeReapBudget" />, and not much longer.
     /// </summary>
     private static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(10);

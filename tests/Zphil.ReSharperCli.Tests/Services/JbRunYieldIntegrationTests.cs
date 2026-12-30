@@ -385,8 +385,8 @@ public sealed class JbRunYieldIntegrationTests : IDisposable
 
         /// <summary>
         ///     Gets or sets a value indicating whether a cancelled run is held in its reap until <see cref="Reap" />,
-        ///     still holding the slot and the lease, as a killed <c>jb</c> tree holds them until
-        ///     <see cref="ProcessRunner" /> has waited it out.
+        ///     still holding the slot and the lease, as a killed <c>jb</c> holds them until
+        ///     <see cref="ProcessRunner" /> has waited for it.
         /// </summary>
         /// <remarks>
         ///     Without the hold, the cancelled run unwinds inline on the canceller's own stack, so the world a test

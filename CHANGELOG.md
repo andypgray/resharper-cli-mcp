@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file is read only where its location does not depend on the home directory, which is `%APPDATA%` on Windows.
   With `JB_CACHE_HOME` unset as well, a tool call that has found `jb` and its solution fails with an error that
   names the variable; setting it to a directory cures that.
+- The log line for a run killed at the cap said `having reached 0 file(s)` when nothing had counted the
+  run's files: a cleanup, a pre-warm, or a call whose client asked for no progress. That line ends
+  `with no file count on record`, and the count, which is of the sweep `jb` was in, appears where that sweep
+  had named a file.
 - The log entries for an unhandled exception and an unobserved task exception carry a source. They were
   written through the static logger and rendered with an empty source field, which the 1.5.0 entry said no
   line did.
@@ -90,6 +94,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every entry, above `No issues found.` where the rest was clean. The `Scope` line lists the other entries,
   and a `Named no file before the run` line names the ones the server found no file for when it checked. A
   line break inside an entry is written as `{CR}` or `{LF}`, so an entry stays on its header line.
+- A `jb` run whose call is already cancelled when the process runner is reached starts no process. A pre-warm
+  stood down after its last check, while it read the cache state, started `jb` and killed it at once, and the
+  call that stood it down waited for that kill before it could take the cache.
+- A run stopped at the cap is reported as timed out when its caller cancels while the server waits for the
+  `jb` process it started to exit after the kill. It was reported as cancelled: the log recorded a
+  cancellation where the cap had fired, and the pre-warm that follows a timed-out call was not started.
+- A `jb` run whose process tree cannot be killed, at the cap or when its call is cancelled, is reported as
+  that. A cancelled call ends as cancelled, and a run at the cap fails with an error that names the cap and
+  says the tree could not be killed, so a process it started may still be running. The failed kill is logged
+  as a warning that names the command. The call failed with the kill's own error, which named neither the cap
+  nor the cancellation, and the `jb` process the server started was not waited for. The wait covers that one
+  process and none of the processes it started.
+- The error for a `jb` that reported no version no longer gives the install command when a version probe
+  was still running at its 30-second cap and its process tree could not be killed. That probe had started,
+  so `jb` is installed, but it was read as a candidate that could not be started: with the other candidate
+  missing, the error said `jb` was not found. The error says `jb` is installed, lists the failed kill under
+  `Tried`, and says that a process the probe started may still be running.
 - A response cut by the last-resort `RESPONSE TRUNCATED` backstop stays within the output budget, footer
   included. The cut was taken at the budget and the footer was added after it, so such a response ran over by
   up to the length of the footer and its hint. The cut leaves room for the footer, so it can fall earlier and
@@ -100,6 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the two that encode one character outside the Basic Multilingual Plane, an emoji for example, and keep the
   first. Such a cut moves one code unit back: the character is omitted whole, and the count of characters
   omitted includes both of its code units.
+- The standard error quoted in the error for a failed `jb` run does not begin on half of a surrogate pair.
+  The quote is the end of the standard error the server captured, cut at a count of UTF-16 code units, so it
+  could begin between the two that encode one character outside the Basic Multilingual Plane and keep the
+  second. Such a cut moves one code unit forward, and the quote begins after the pair.
 - `resharper_inspect`'s one-line `Minimal` summary counts a rule once when its issues carry more than one
   severity. Such a rule was listed once per severity, ranked by each part of its count, and counted once per
   severity in `(+N rule(s) not listed)`. Its issues are summed under one entry. The `Low` rollup, which

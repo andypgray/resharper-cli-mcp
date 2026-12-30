@@ -23,6 +23,23 @@ internal readonly record struct ProcessResult(int ExitCode, string StandardOutpu
 internal sealed class ProcessTimeoutException(string message) : UserErrorException(message);
 
 /// <summary>
+///     The exception that is thrown when a process outlives the timeout its caller chose and its tree
+///     cannot be killed.
+/// </summary>
+/// <remarks>
+///     Not a <see cref="ProcessTimeoutException" />, which says the tree was killed, and not a
+///     <see cref="UserErrorException" />: a process may be left running, so an escape is logged as an
+///     unexpected failure. A distinct type so that this ending can be told from a process that never
+///     started, since a kill fails only on a process that did.
+/// </remarks>
+internal sealed class ProcessKillFailedException(string message, Exception killFailure)
+    : InvalidOperationException(message, killFailure)
+{
+    /// <summary>Gets what the kill threw.</summary>
+    public Exception KillFailure { get; } = killFailure;
+}
+
+/// <summary>
 ///     Defines the seam through which product code runs <c>jb</c>.
 /// </summary>
 internal interface IProcessRunner
@@ -33,10 +50,18 @@ internal interface IProcessRunner
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A non-zero exit code is returned in the result, not thrown. Exceeding
-    ///         <paramref name="timeout" /> kills the process tree and throws
-    ///         <see cref="ProcessTimeoutException" />; a missing executable surfaces as a
-    ///         <see cref="System.ComponentModel.Win32Exception" />.
+    ///         A non-zero exit code is returned in the result, not thrown. A process still running at
+    ///         <paramref name="timeout" /> is killed with its tree, and the call throws
+    ///         <see cref="ProcessTimeoutException" />. One that has exited, but whose output something it started
+    ///         still holds open then, returns its result with the output read so far. A missing executable surfaces
+    ///         as a <see cref="System.ComponentModel.Win32Exception" />. A <paramref name="cancellationToken" />
+    ///         already cancelled when the call is made starts no process: the call throws
+    ///         <see cref="OperationCanceledException" />.
+    ///     </para>
+    ///     <para>
+    ///         Where the process tree cannot be killed, a run that exceeded <paramref name="timeout" /> throws
+    ///         a <see cref="ProcessKillFailedException" /> that names the timeout and carries the kill's
+    ///         failure, and a cancelled run still throws <see cref="OperationCanceledException" />.
     ///     </para>
     ///     <para>
     ///         <paramref name="onOutputLine" />, when given, is called with each complete line of standard

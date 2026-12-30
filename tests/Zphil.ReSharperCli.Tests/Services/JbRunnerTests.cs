@@ -78,6 +78,37 @@ public sealed class JbRunnerTests : IDisposable
     }
 
     [Fact]
+    public void StandardErrorTail_ExactlyTheTailsLength_IsReturnedWhole()
+    {
+        // Nothing is cut, so no code unit before a cut is read.
+        string text = new('x', 2000);
+
+        string tail = JbRunner.StandardErrorTail(text);
+
+        tail.ShouldBe(text, "the whole text");
+    }
+
+    [Theory]
+    [InlineData(9, "HL", 11)]
+    [InlineData(8, "HL", 10)]
+    [InlineData(10, "HL", 10)]
+    [InlineData(9, "H", 10)]
+    [InlineData(10, "L", 10)]
+    public void StandardErrorTail_ASurrogateAtTheCut_StepsForwardOnlyFromBetweenTheHalvesOfAPair(
+        int before, string halves, int start)
+    {
+        // H is a high surrogate and L a low one, placed after the letters before them in 2,010 code units, so
+        // the cut that keeps the last 2,000 falls at index 10. A cut between the halves of a pair moves to after
+        // the pair. A pair that ends or begins at the cut, and a half with no partner, leave the cut where it is.
+        string surrogates = halves.Replace('H', '\uD83D').Replace('L', '\uDE00');
+        string text = new string('a', before) + surrogates + new string('b', 2010 - before - surrogates.Length);
+
+        string tail = JbRunner.StandardErrorTail(text);
+
+        tail.ShouldBe(text[start..]);
+    }
+
+    [Fact]
     public void AppendConfigArguments_SettingsFileJbDiscoversItself_OmitsSettingsFlag()
     {
         // Resolved, but a file jb mounts on its own (the adjacent .DotSettings). Passing it as

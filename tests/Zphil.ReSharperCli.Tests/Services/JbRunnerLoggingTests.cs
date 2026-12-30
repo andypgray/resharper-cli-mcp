@@ -237,6 +237,40 @@ public sealed class JbRunnerLoggingTests : IDisposable
         _logs.WithProperty("ExitCode").ShouldBeEmpty();
     }
 
+    [Theory]
+    // No progress callback, so no reporter exists to count.
+    [InlineData("inspectcode", false, new string[0])]
+    // A callback, over a subcommand whose output names no file a reporter can count.
+    [InlineData("cleanupcode", true, new string[0])]
+    // A callback and a counted file, then the second sweep opens and the count starts again.
+    [InlineData(
+        "inspectcode",
+        true,
+        new[] { JbProgressLines.AnalyzingPhaseLine, JbProgressLines.AnalyzingFilePrefix + "A.cs", JbProgressLines.InspectingPhaseLine })]
+    public async Task RunAsync_KilledAtTheCapWithNoFileCounted_LogsTheCapWithoutACount(
+        string subcommand, bool reporting, string[] lines)
+    {
+        _processRunner
+            .AnyRunOf("jb")
+            .Returns<ProcessResult>(callInfo =>
+            {
+                Action<string>? onLine = callInfo.OutputLineObserver();
+                foreach (string line in lines) onLine?.Invoke(line);
+
+                throw new ProcessTimeoutException("'jb' timed out.");
+            });
+        Action<string>? onProgress = reporting ? _ => { } : null;
+
+        await Should.ThrowAsync<UserErrorException>(() => Runner().RunAsync(Config, [subcommand, _solutionPath], Ct, onProgress));
+
+        // A zero here is no reading of where jb was, so the line states that it has no count.
+        LogEntry killed = _logs.ShouldHaveSingleLineWith("RunCap");
+        killed.Level.ShouldBe(LogLevel.Information);
+        killed.Property("Subcommand").ShouldBe(subcommand);
+        killed.Properties.Select(property => property.Key).ShouldNotContain("FilesSeen");
+        killed.Message.ShouldEndWith("with no file count on record");
+    }
+
     [Fact]
     public async Task RunAsync_CancelledInFlight_SaysSoRatherThanEndingWithNoLine()
     {

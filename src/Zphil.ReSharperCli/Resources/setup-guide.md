@@ -24,10 +24,11 @@ The second candidate matters because an MCP client starts this server as a child
 *not* inherit your shell's `PATH` — a `jb` that works in your terminal can still be invisible here. At
 `Debug` each candidate leaves a line with what it answered and how long it took, so one that fails before
 a later one succeeds is accounted for rather than reading as an unexplained pause before the first call.
-When both candidates fail, the error reports what each one said, and offers install guidance only when
-neither could be started. A probe killed at its 30-second cap, or one that runs and exits non-zero, proves
-`jb` is installed; on a machine busy enough to lose that half-minute at startup the remedy is to retry the
-call, not to install the tool again. Reference:
+When every candidate fails, the error reports what each one said, and offers install guidance only when
+none could be started. A probe still running at its 30-second cap, or one that runs and exits non-zero,
+proves `jb` is installed; on a machine busy enough to lose that half-minute at startup the remedy is to
+retry the call, not to install the tool again. Where the process tree of a probe still running at the cap
+cannot be killed, the error says that a process it started may still be running. Reference:
 <https://www.jetbrains.com/help/resharper/ReSharper_Command_Line_Tools.html>
 
 Later calls reuse that answer while the `jb` files are unchanged. Each call compares the write time and size
@@ -68,8 +69,10 @@ track file count, and a larger solution can be the faster one warm), so time you
 extrapolating from size.
 
 Each `jb` run is capped at **10 minutes**, after which the process tree is killed and the call fails with a
-timeout message. A cold run on a large solution can genuinely need longer than the cap, and one killed at
-the cap has produced nothing. `RESHARPER_MCP_TIMEOUT_SECS` moves that cap
+timeout message. Where the tree cannot be killed, the call fails with an error that names the cap and says that
+a process the run started may still be running, and the failed kill is logged as a warning. A cold run on a
+large solution can genuinely need longer than the cap, and one killed at the cap has produced nothing.
+`RESHARPER_MCP_TIMEOUT_SECS` moves that cap
 (default `600`). It is named for this server rather than for `jb` because `jb` never learns of it: it arms a
 kill timer here, unlike every `JB_` variable below, each of which becomes something `jb` is actually told.
 Seconds rather than minutes so a cap can be pitched just above a run you have actually timed.
@@ -252,11 +255,12 @@ whole cap and being killed is the ordinary shape rather than a fault. The log sa
 `Cancelled` for a pass a tool call took the cache back from; both left the generation part-built, so neither
 is the `Skipped` that means no `jb` ever started. Nothing is reported to you either way.
 
-Exactly one thing arms another pass: **a tool call hitting the run cap**. That is when speculative work is
-worth most — the cache is part-built and you are reading the error rather than waiting on `jb` — so the
-server spends the pause warming the solution that just timed out. Nothing else re-arms it: not a timer, not
-each message, and never a pre-warm reacting to its own timeout. Recurrence only ever advances when you make
-another call.
+Exactly one thing arms another pass: **a tool call whose `jb` is killed at the run cap**. That is when
+speculative work is worth most — the cache is usually part-built and you are reading the error rather than
+waiting on `jb` — so the server spends the pause warming the solution that just timed out, unless a run warmed
+that cache within the last hour. Nothing else re-arms it: not a timer, not each message, not a call that reached
+the cap with a process tree that could not be killed, since its `jb` may still be running, and never a pre-warm
+reacting to its own timeout. Recurrence only ever advances when you make another call.
 
 One case it still cannot help, because the decision is made at connect time: a session that connects while
 the cache is fresh, sits idle for hours, and only then makes its first call. The pass ran at connect, found
@@ -596,11 +600,16 @@ emits its own startup, shutdown, and per-run lines in their place.
 
 A typical inspect costs about four `Information` lines, so a day at that level stays readable. Two of them
 are the pair around the `jb` run, and the first of the pair is written *before* the run, because a `jb` run
-is minutes of silence: a run with an opening line and no closing one is still going, or was killed. That is
-the log's answer after the fact. The progress notifications described above are the answer during, for a
+is minutes of silence: a run with an opening line and no closing one is still going, or was killed, or could not
+be started, or reached the cap with a process tree that could not be killed. The last two leave a warning in
+place of the closing line. That is the log's answer after the fact. The progress notifications described above
+are the answer during, for a
 client that asks for them; the log is what remains for a client that did not, and for a session that has
-ended. The line closing a run killed at the cap also names how many files `jb` had reached, which is the
-only record of how much a capped run left behind in the cache.
+ended. The line closing a run killed at the cap also names how many files `jb` had reached in the sweep it
+was in, where the run counted any, and that is the only record of how much a capped run left behind in the
+cache. The count comes from the progress an inspection reports and starts again when the inspection sweep
+follows the analysis one, so the line carries none for a cleanup, for a pre-warm, for a call whose client
+asked for no progress, or for a run stopped before the sweep it was in named a file.
 
 Nothing is written to stdout, because that channel carries the MCP JSON-RPC stream and any stray write
 would corrupt the protocol. The file is the server's only log. Nothing leaves the machine.

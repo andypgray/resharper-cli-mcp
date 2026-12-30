@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -43,6 +44,16 @@ public sealed class ProcessRunnerTests : IDisposable
     ///     How early a timer can fire against the stopwatch: the system clock's tick, with room to spare.
     /// </summary>
     private static readonly TimeSpan TimerSlack = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    ///     How long the cancelled-drain case leaves the runner to notice an exit the case has already observed.
+    /// </summary>
+    /// <remarks>
+    ///     The runner learns of the exit on a thread-pool callback of its own, which nothing outside it can
+    ///     observe. A cancellation that still arrives before that callback takes the kill path, and the case
+    ///     fails on the tree-killed line.
+    /// </remarks>
+    private static readonly TimeSpan ExitNoticeSettle = TimeSpan.FromSeconds(1);
 
     private readonly ChildProcessLifetime _lifetime = new(new SystemEnvironment(), NullLogger<ChildProcessLifetime>.Instance);
 
@@ -125,6 +136,47 @@ public sealed class ProcessRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_CallerCancelsOnceTheCapHasKilledTheTree_StillThrowsProcessTimeoutException()
+    {
+        // The caller cancels inside the call that logs the tree-killed line: after the cap fired and
+        // the process the runner started was waited for, and before the runner throws. The run ended at its cap, so a
+        // cancellation that arrives while that is settled must not be reported in its place.
+        CapturingLoggerProvider logs = new();
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        LineTrigger trigger = new("Killed the ", cancelling.Cancel);
+        using ILoggerFactory loggers = LoggerFactory.Create(builder =>
+        {
+            builder.CaptureInto(logs);
+            builder.AddProvider(trigger);
+        });
+        ProcessRunner runner = new(_lifetime, loggers.CreateLogger<ProcessRunner>());
+        (string fileName, string[] arguments) = SleepThirtySecondsCommand();
+
+        Task<ProcessResult> capped = runner.RunAsync(fileName, arguments, TimeSpan.FromSeconds(1), cancelling.Token);
+
+        await Should.ThrowAsync<ProcessTimeoutException>(() => capped);
+        cancelling.IsCancellationRequested.ShouldBeTrue("the tree-killed line was not logged, so the caller never cancelled");
+        logs.ShouldHaveSingleLineWith("Reason").Property("Reason").ShouldBe("the 1 second cap");
+    }
+
+    [Fact]
+    public async Task RunAsync_CallerCancelsBeforeTheCap_KillsTheTreeAndThrowsTheCancellation()
+    {
+        // The call comes back at its first wait, which is the wait for the child to exit, so the
+        // child is running when the caller cancels.
+        CapturingLoggerProvider logs = new();
+        ProcessRunner runner = new(_lifetime, Logs.For<ProcessRunner>(logs));
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        (string fileName, string[] arguments) = SleepThirtySecondsCommand();
+
+        Task<ProcessResult> cancelledRun = runner.RunAsync(fileName, arguments, GenerousTimeout, cancelling.Token);
+        await cancelling.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => cancelledRun);
+        logs.ShouldHaveSingleLineWith("Reason").Property("Reason").ShouldBe("cancelled by its caller");
+    }
+
+    [Fact]
     public async Task RunAsync_OrphanHoldsBothPipes_ReturnsAtTheCapWithWhatWasWrittenBeforeIt()
     {
         // The parent writes a line to each pipe and exits at once, leaving a background child holding
@@ -162,6 +214,32 @@ public sealed class ProcessRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_CallerCancelsDuringTheDrainAfterTheExit_ThrowsRatherThanReturningTheExitResult()
+    {
+        // The parent exits at once and leaves a child holding both pipes, so the drain that follows the
+        // exit is still open when the caller cancels, however early the runner reads what the parent wrote. The
+        // case needs a lifetime of its own, whose log names the parent's process id.
+        CapturingLoggerProvider logs = new();
+        using ChildProcessLifetime lifetime = new(new SystemEnvironment(), Logs.For<ChildProcessLifetime>(logs));
+        ProcessRunner runner = new(lifetime, Logs.For<ProcessRunner>(logs));
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        (string fileName, string[] arguments) = OrphanHoldingBothPipesCommand(
+            OrphanHoldsPipeFor, "written-to-stdout", "written-to-stderr");
+
+        // The call comes back at its first wait, by which time the parent has been started and its id logged.
+        Task<ProcessResult> draining = runner.RunAsync(fileName, arguments, GenerousTimeout, cancelling.Token);
+        var parentId = logs.ShouldHaveSingleLineWith("ChildProcessId").Property("ChildProcessId").ShouldBeOfType<int>();
+        await ExitOfAsync(parentId, TestContext.Current.CancellationToken);
+        await Task.Delay(ExitNoticeSettle, TestContext.Current.CancellationToken);
+        await cancelling.CancelAsync();
+
+        // An exit result would read as a run that finished, and a successful whole-solution run stamps the
+        // warm marker.
+        await Should.ThrowAsync<OperationCanceledException>(() => draining);
+        logs.WithProperty("Reason").ShouldBeEmpty("the runner took the kill path, so the cancellation never reached the drain");
+    }
+
+    [Fact]
     public async Task RunAsync_WithALineObserver_HandsOverEachLineWithoutItsCarriageReturn()
     {
         // Three CRLF lines from a real child over a real pipe, because what this is testing is chunk
@@ -189,6 +267,36 @@ public sealed class ProcessRunnerTests : IDisposable
 
         result.StandardOutput.ShouldContain("first");
         result.StandardOutput.ShouldContain("second");
+    }
+
+    [Fact]
+    public async Task RunAsync_OutputPastTheCaptureCap_KeepsTheCapAndStillObservesEveryLine()
+    {
+        // More standard output than ProcessRunner.MaxCapturedChars keeps: lines of 1,024 characters
+        // with their line ending, enough of them to pass the cap, and one last line that lies wholly beyond it.
+        ProcessRunner runner = Runner();
+        const int fullLines = 10_500;
+        const string lastLine = "the-last-line-lies-past-the-cap";
+        string[] lines = [.. Enumerable.Repeat(new string('x', 1022), fullLines), lastLine];
+        (string fileName, string[] arguments) = PrintLinesCommand(lines);
+        var observed = 0;
+        string? lastObserved = null;
+
+        ProcessResult result = await runner.RunAsync(
+            fileName,
+            arguments,
+            GenerousTimeout,
+            TestContext.Current.CancellationToken,
+            line =>
+            {
+                observed++;
+                lastObserved = line;
+            });
+
+        // The capture stops at the cap and the read goes on: the child must not block on a full pipe,
+        // and a progress reporter is fed from the same read.
+        result.StandardOutput.Length.ShouldBe(10 * 1024 * 1024);
+        (observed, lastObserved).ShouldBe((fullLines + 1, lastLine));
     }
 
     [Fact]
@@ -239,6 +347,18 @@ public sealed class ProcessRunnerTests : IDisposable
         // Unchanged by the wrapper, which declines a command it cannot resolve, so a missing
         // executable still throws the way it does unwrapped.
         await Should.ThrowAsync<Win32Exception>(() => runner.RunAsync("this-executable-does-not-exist-9f3a1c", [], GenerousTimeout, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task RunAsync_TokenAlreadyCancelled_ThrowsBeforeItStartsAnything()
+    {
+        // A command that cannot start, so the two orders differ in what is thrown: a runner that read
+        // its token only once the child was started would throw Win32Exception here. The token is the case
+        // itself, so it is not the running test's.
+        ProcessRunner runner = Runner();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => runner.RunAsync(
+            "this-executable-does-not-exist-9f3a1c", [], GenerousTimeout, new CancellationToken(true)));
     }
 
     [Fact(Skip = "The job object is a Windows primitive.", SkipUnless = nameof(OnWindows))]
@@ -330,5 +450,25 @@ public sealed class ProcessRunnerTests : IDisposable
         File.WriteAllText(path, string.Concat(lines.Select(line => line + "\r\n")));
 
         return OperatingSystem.IsWindows() ? ("cmd", ["/c", "type", path]) : ("cat", [path]);
+    }
+
+    /// <summary>Waits for the process with this id to exit, for at most <see cref="GenerousTimeout" />.</summary>
+    /// <remarks>An id no process has any more is one that has exited.</remarks>
+    private static async Task ExitOfAsync(int processId, CancellationToken cancellationToken)
+    {
+        Process child;
+        try
+        {
+            child = Process.GetProcessById(processId);
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+
+        using (child)
+        {
+            await child.WaitForExitAsync(cancellationToken).WaitAsync(GenerousTimeout, cancellationToken);
+        }
     }
 }

@@ -42,7 +42,9 @@ internal sealed record JbInstallation(string ExecutablePath, string Version);
 ///         resolves, while the probe, and every spawn of <see cref="JbInstallation.ExecutablePath" />, hand the
 ///         bare name to the runtime's own lookup, which on Windows searches the application, working and system
 ///         directories before PATH. A <c>jb</c> found only there has nothing to compare and keeps its first
-///         answer.
+///         answer. Where the runtime reports a symbolic link's own write time and size, as .NET does on Unix, a
+///         candidate that is a link is compared by those, so replacing its target changes neither figure, and the
+///         cached version stands unless another candidate's file changed.
 ///     </para>
 /// </remarks>
 internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment environment, ILogger<JbLocator> logger)
@@ -147,13 +149,22 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
         }
         catch (ProcessTimeoutException)
         {
-            // Its own ending, because it is the one failure that proves the candidate is there: a process
-            // has to start before it can be killed at the cap. The clause is written here rather than taken
-            // from the exception, whose message names the executable a second time.
+            // Its own ending, because it proves the candidate is there: a process has to start before it can
+            // be killed at the cap. The clause is written here rather than taken from the exception, whose
+            // message names the executable a second time.
             return new ProbeOutcome(
                 null,
                 $"timed out after {DurationFormatter.Format(ProbeTimeout)}",
                 ProbeEvidence.TimedOut);
+        }
+        catch (ProcessKillFailedException exception)
+        {
+            // The same proof as a timeout: a kill fails only on a process that started. The clause is
+            // written here for the reason the timeout's is, and keeps what the kill threw.
+            return new ProbeOutcome(
+                null,
+                $"timed out after {DurationFormatter.Format(ProbeTimeout)}, and its process tree could not be killed ({exception.KillFailure.Message})",
+                ProbeEvidence.KillFailed);
         }
         catch (Exception exception)
         {
@@ -278,11 +289,18 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
                    + remedy;
         }
 
+        // What a probe that reached the cap is told to do, whether or not it could be killed there.
+        const string retry = "A probe that slow is usually a machine busy at startup rather than a broken install, so retry the call.";
+
         return evidence switch
         {
+            ProbeEvidence.KillFailed => Installed(
+                $" and had not reported one after {DurationFormatter.Format(ProbeTimeout)}, and its process tree could not be killed",
+                "A process it started may still be running. " + retry),
+
             ProbeEvidence.TimedOut => Installed(
                 $" and was killed after {DurationFormatter.Format(ProbeTimeout)} without reporting one",
-                "A probe that slow is usually a machine busy at startup rather than a broken install, so retry the call."),
+                retry),
 
             ProbeEvidence.Ran => Installed(
                 "",
@@ -325,13 +343,14 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
 
     /// <summary>
     ///     Represents what a probe proved about a candidate, ordered by how much: nothing, that it runs, that it
-    ///     runs and had not finished at the cap.
+    ///     runs and had not finished at the cap, that it could not be killed there.
     /// </summary>
     /// <remarks>
     ///     The numeric order is the rank <see cref="LocateAsync" /> keeps the maximum of, so a new member goes
     ///     in its place in that order rather than on the end. <see cref="TimedOut" /> outranks
     ///     <see cref="Ran" /> because it is the one with a remedy of its own: waiting, rather than reading
-    ///     what the candidate printed.
+    ///     what the candidate printed. <see cref="KillFailed" /> outranks <see cref="TimedOut" /> because its
+    ///     message also says that a process may still be running.
     /// </remarks>
     private enum ProbeEvidence
     {
@@ -344,6 +363,12 @@ internal sealed class JbLocator(IProcessRunner processRunner, IEnvironment envir
         /// <summary>
         ///     The candidate was still running at <see cref="ProbeTimeout" /> — one is installed, and was slow.
         /// </summary>
-        TimedOut = 2
+        TimedOut = 2,
+
+        /// <summary>
+        ///     The candidate was still running at <see cref="ProbeTimeout" /> and its process tree could not be
+        ///     killed — one is installed, was slow, and may still be running.
+        /// </summary>
+        KillFailed = 3
     }
 }

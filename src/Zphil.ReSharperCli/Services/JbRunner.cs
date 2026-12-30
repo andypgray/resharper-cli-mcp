@@ -158,7 +158,7 @@ internal sealed class JbRunner(
             using IDisposable foreground = runYield.EnterForeground();
 
             // Timed here rather than read back from the lock: the run line reports what this call waited, the
-            // slot wait included, which is where standing a pre-warm down costs the reap of its killed jb tree.
+            // slot wait included, which is where standing a pre-warm down costs the wait for its killed jb.
             var queued = Stopwatch.StartNew();
 
             // The claim, the slot and the lease are scoped inside this try so all three are released before the
@@ -232,7 +232,7 @@ internal sealed class JbRunner(
         try
         {
             // Skip rather than queue, at the slot as at the lock. Holding the slot is what makes a call on
-            // another solution, which cancels this pass, wait out the reap of the killed tree instead of
+            // another solution, which cancels this pass, wait out the reap of the killed jb instead of
             // running beside it.
             using IDisposable? slot = runSlot.TryTake(arguments[0], config.SolutionPath);
             if (slot is null)
@@ -256,9 +256,9 @@ internal sealed class JbRunner(
 
             bool seeded = await transplanter.TryTransplantAsync(config, speculative.Token);
 
-            // ProcessRunner calls process.Start() before it looks at its token, so a pre-warm cancelled in this
-            // window would fork a jb only to tree-kill and reap it, holding for those seconds the lease the
-            // foreground call is queueing for.
+            // A pass stood down during the transplant ends here: without this check it would read the cache
+            // state and write an opening line for a run that ProcessRunner, handed a cancelled token, does
+            // not start.
             speculative.Token.ThrowIfCancellationRequested();
 
             JbCacheState cache = JbCacheState.Read(
@@ -348,15 +348,27 @@ internal sealed class JbRunner(
         }
         catch (ProcessTimeoutException)
         {
-            // How far it had got is what this line adds, and the only place it survives: without it a run
-            // killed early and one killed near the end log the same line. It carries neither CacheState nor
-            // ExitCode, the properties that mark the opening and exit lines, so a cap reads as neither of those.
-            logger.LogInformation(
-                "jb {Subcommand} was killed at the {RunCap} cap after {ElapsedMs} ms, having reached {FilesSeen} file(s)",
-                subcommand,
-                DurationFormatter.Format(runTimeout),
-                elapsed.ElapsedMilliseconds,
-                progress?.FilesSeen ?? 0);
+            // How far it had got survives nowhere else, so the line names the count where the sweep jb was
+            // in had counted a file. A run with no reporter counts none, cleanupcode names no file a reporter
+            // can count, and the count starts again with each sweep, so a zero is no reading of where jb was
+            // and that line says it has no count. Neither line carries CacheState or ExitCode, the properties
+            // that mark the opening and exit lines, so a cap reads as neither of those.
+            int filesSeen = progress?.FilesSeen ?? 0;
+            string cap = DurationFormatter.Format(runTimeout);
+
+            if (filesSeen > 0)
+                logger.LogInformation(
+                    "jb {Subcommand} was killed at the {RunCap} cap after {ElapsedMs} ms, having reached {FilesSeen} file(s)",
+                    subcommand,
+                    cap,
+                    elapsed.ElapsedMilliseconds,
+                    filesSeen);
+            else
+                logger.LogInformation(
+                    "jb {Subcommand} was killed at the {RunCap} cap after {ElapsedMs} ms, with no file count on record",
+                    subcommand,
+                    cap,
+                    elapsed.ElapsedMilliseconds);
 
             throw;
         }
@@ -579,8 +591,9 @@ internal sealed class JbRunner(
 
     /// <summary>
     ///     Returns the last <see cref="StandardErrorTailLength" /> characters of
-    ///     <paramref name="standardError" />, trailing whitespace trimmed: enough of a failed run's output to
-    ///     diagnose it without flooding the response.
+    ///     <paramref name="standardError" />, trailing whitespace trimmed, or one fewer where that cut would fall
+    ///     between the halves of a surrogate pair: enough of a failed run's output to diagnose it without
+    ///     flooding the response.
     /// </summary>
     /// <remarks>
     ///     Tolerates the null a defaulted <see cref="ProcessResult" /> carries: the paths that quote a tail exist
@@ -589,6 +602,13 @@ internal sealed class JbRunner(
     internal static string StandardErrorTail(string? standardError)
     {
         string trimmed = standardError?.TrimEnd() ?? string.Empty;
-        return trimmed.Length <= StandardErrorTailLength ? trimmed : trimmed[^StandardErrorTailLength..];
+        if (trimmed.Length <= StandardErrorTailLength) return trimmed;
+
+        // A cut between the halves of a surrogate pair would start the tail on half a character, so it moves to
+        // after the pair.
+        int start = trimmed.Length - StandardErrorTailLength;
+        if (char.IsHighSurrogate(trimmed[start - 1]) && char.IsLowSurrogate(trimmed[start])) start++;
+
+        return trimmed[start..];
     }
 }

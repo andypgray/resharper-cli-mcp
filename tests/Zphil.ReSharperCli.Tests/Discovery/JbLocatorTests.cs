@@ -17,6 +17,13 @@ public sealed class JbLocatorTests : IDisposable
     private const string VersionOutput =
         "JetBrains Inspect Code 2026.1.2\nRunning on x64 OS in x64 architecture\nVersion: 2026.1.2\n";
 
+    /// <summary>How the error ends when a probe reached the cap and its process tree could not be killed.</summary>
+    private const string KillFailedEnding =
+        "At least one candidate started and had not reported one after 30 seconds, and its process tree could not be killed, "
+        + "so jb is installed and installing it again will not help.\n"
+        + "A process it started may still be running. "
+        + "A probe that slow is usually a machine busy at startup rather than a broken install, so retry the call.";
+
     /// <summary>A candidate answering the probe the way a healthy <c>jb</c> does, banner and all.</summary>
     private static readonly ProcessResult Healthy = new(0, VersionOutput, string.Empty);
 
@@ -204,6 +211,50 @@ public sealed class JbLocatorTests : IDisposable
         exception.Message.ShouldNotContain("dotnet tool install");
     }
 
+    [Fact]
+    public async Task LocateAsync_OneCandidateMissingAndAnotherCannotBeKilledAtTheCap_SaysJbIsInstalledAndGivesNoInstallCommand()
+    {
+        // A kill can fail only on a process that started, so this candidate proves a jb exists as a
+        // killed one does.
+        Probe("jb").Throws(new Win32Exception("The system cannot find the file specified."));
+        Probe(DotnetToolsCandidate).Throws(KillFailedAtTheCap());
+        JbLocator locator = Locator();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => locator.LocateAsync(Ct));
+
+        exception.Message.ShouldBe(
+            "JetBrains ReSharper CLI tools found, but no candidate reported a version.\n\n"
+            + "Tried:\n"
+            + "  jb: The system cannot find the file specified.\n"
+            + $"  {DotnetToolsCandidate}: timed out after 30 seconds, and its process tree could not be killed (Access is denied.)\n\n"
+            + KillFailedEnding);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LocateAsync_OneProbeKilledAtTheCapAndAnotherThatCannotBeKilled_SaysAProcessMayStillBeRunning(bool killFailsFirst)
+    {
+        // The failed kill outranks the timeout whichever candidate it was, because its message alone says a
+        // process may be left running. The first row also shows the search going on past a failed kill.
+        const string failedKill = "timed out after 30 seconds, and its process tree could not be killed (Access is denied.)";
+        const string timeout = "timed out after 30 seconds";
+        Exception killed = new ProcessTimeoutException("'jb' timed out after 30 seconds.");
+        Exception notKilled = KillFailedAtTheCap();
+        Probe("jb").Throws(killFailsFirst ? notKilled : killed);
+        Probe(DotnetToolsCandidate).Throws(killFailsFirst ? killed : notKilled);
+        JbLocator locator = Locator();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => locator.LocateAsync(Ct));
+
+        exception.Message.ShouldBe(
+            "JetBrains ReSharper CLI tools found, but no candidate reported a version.\n\n"
+            + "Tried:\n"
+            + $"  jb: {(killFailsFirst ? failedKill : timeout)}\n"
+            + $"  {DotnetToolsCandidate}: {(killFailsFirst ? timeout : failedKill)}\n\n"
+            + KillFailedEnding);
+    }
+
     [Theory]
     [InlineData(1, "some jb error", "  jb: some jb error")]
     [InlineData(2, "", "  jb: exited with code 2")]
@@ -381,6 +432,14 @@ public sealed class JbLocatorTests : IDisposable
     private JbLocator LoggingLocator()
     {
         return new JbLocator(_processRunner, _environment, Logs.For<JbLocator>(_logs));
+    }
+
+    /// <summary>Returns what a probe throws when it reaches the cap and its process tree cannot be killed.</summary>
+    private static ProcessKillFailedException KillFailedAtTheCap()
+    {
+        return new ProcessKillFailedException(
+            "'jb' timed out after 30 seconds, and its process tree could not be killed: a process it started may still be running.",
+            new Win32Exception("Access is denied."));
     }
 
     /// <summary>

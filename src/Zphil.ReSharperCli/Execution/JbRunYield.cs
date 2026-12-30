@@ -123,8 +123,9 @@ internal sealed class JbRunYield(ILogger<JbRunYield> logger)
             speculative.Cancel();
 
             // Information, unlike the refusal above, because this one costs the caller time it cannot
-            // otherwise account for: a pre-warm's lease drops only once the killed jb tree has been reaped, so
-            // the call can spend seconds queueing after this, and nothing else in the log would say why.
+            // otherwise account for: a pre-warm whose jb was running drops its lease only once the wait for the
+            // killed jb is over, so the call can spend seconds queueing after this, and nothing else in the log
+            // would say why.
             logger.LogInformation(
                 "Stood this server's background cache work down for a call the user is waiting on");
         }

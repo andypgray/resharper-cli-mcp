@@ -45,19 +45,19 @@ internal enum JbCacheKind
 ///     </para>
 /// </remarks>
 /// <param name="Generations">
-///     The generation directories this solution's path owns, or <see langword="null" /> when the cache home
-///     could not be read.
+///     The generation directories this solution's path owns, or <see langword="null" /> when enumerating the
+///     cache home failed.
 /// </param>
 /// <param name="WarmMarkerAge">
-///     How long ago a <c>jb</c> run against this generation last succeeded, or <see langword="null" /> when
-///     none ever did.
+///     How long ago the warm marker was last stamped, or <see langword="null" /> when there is none or it
+///     cannot be read.
 /// </param>
 /// <param name="ResetRecorded">Whether a cache reset asked for the next run to be cold.</param>
 /// <param name="Seeded">
 ///     Whether <c>CacheTransplanter</c> just planted this generation by copying a sibling checkout's. It has to
-///     be told rather than read, because a seeded generation is indistinguishable on disk from the part-built
-///     remnant of a killed run: both are directories with no warm marker beside them, since the copy is
-///     unvalidated until <c>jb</c> opens it.
+///     be told rather than read, because the disk does not show it: with no warm marker beside it a copy looks
+///     part-built, and beside a marker that outlived the generations it was stamped for it looks like the cache
+///     that marker describes, warm or stale. The copy is unvalidated until <c>jb</c> opens it.
 /// </param>
 /// <param name="LastComparableCost">
 ///     What the last <see cref="ComparableRun" /> run starting from this same <see cref="CostBand" /> took, or
@@ -111,7 +111,7 @@ internal sealed record JbCacheState(
                 JbCacheKind.Cold when ResetRecorded => $"cold after a reset (none on disk{cost})",
                 JbCacheKind.Cold => $"cold (none on disk{cost})",
                 JbCacheKind.Seeded => $"seeded from a sibling checkout ({directories}{cost}), and this run re-keys it",
-                JbCacheKind.PartBuilt => $"part-built ({directories}, no warm marker — a run against it was killed)",
+                JbCacheKind.PartBuilt => $"part-built ({directories}, no warm marker — no whole-solution run is on record for it)",
                 JbCacheKind.Stale => $"stale (cache written by {StaleWriter}, this is {CurrentJbVersion}, and jb rebuilds it{cost})",
                 JbCacheKind.Warm => $"warm ({FormatAge(WarmMarkerAge.GetValueOrDefault())} old marker, {directories}{cost})",
                 _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, "Unmapped jb cache kind.")
@@ -121,10 +121,10 @@ internal sealed record JbCacheState(
 
     /// <summary>Gets which state the cache is in.</summary>
     /// <remarks>
-    ///     Seeded is decided before the marker check, because a seeded generation has no marker either and only
-    ///     the transplant knows which of the two it is. Stale is decided ahead of warm, because such a generation
-    ///     has every mark of being warm except the one that decides what it costs: <c>jb</c> validates a cache
-    ///     against its own format and rebuilds it in place, so a cache another build wrote buys the run nothing.
+    ///     Seeded is decided before the marker check, because the marker cannot settle it, for the reason given on
+    ///     <see cref="Seeded" />. Stale is decided ahead of warm, because a stale generation has every mark of
+    ///     being warm except the one that decides what it costs: <c>jb</c> validates a cache against its own format
+    ///     and rebuilds it in place, so a cache another build wrote buys the run nothing.
     /// </remarks>
     internal JbCacheKind Kind
     {
@@ -150,9 +150,10 @@ internal sealed record JbCacheState(
     ///     </para>
     ///     <para>
     ///         An unreadable cache home, a part-built generation and a warm one have no band. The first knows
-    ///         nothing; how much of a killed run's work survived depends on when it died, so two resumptions are
-    ///         not comparable; and why a warm figure predicts nothing is on <see cref="JbCostBand" />. The
-    ///         summary still describes a warm state as warm, and only the figure is withheld.
+    ///         nothing; how much of the work a part-built generation holds depends on where the run that left it
+    ///         stopped, so two resumptions are not comparable; and why a warm figure predicts nothing is on
+    ///         <see cref="JbCostBand" />. The summary still describes a warm state as warm, and only the figure
+    ///         is withheld.
     ///     </para>
     ///     <para>
     ///         A stale generation bands as <see cref="JbCostBand.Cold" />, because <c>jb</c> rebuilds a cache

@@ -46,9 +46,10 @@ internal enum JbCostBand
 ///         such a version left is read as an inspection's, which nearly all of them are.
 ///     </para>
 ///     <para>
-///         Every failure (an unwritable cache home, a file this build cannot parse, a key that cannot be
-///         derived) lands at <c>Debug</c> and degrades to no figure, because a lost stamp costs a missing hint
-///         and nothing more.
+///         A filesystem failure (an unwritable cache home, a key that cannot be derived) lands at <c>Debug</c>
+///         and does not reach the run, because a figure is a hint. A read that fails quotes no figure, and nor
+///         does an entry this build cannot parse. A <see cref="Stamp" /> or <see cref="Clear" /> that fails can
+///         leave the earlier figure in the file, which is then quoted as the last run's.
 ///     </para>
 ///     <para>
 ///         <see cref="Stamp" /> is read-modify-write and keeps every line it did not recognise, so a band a
@@ -183,8 +184,10 @@ internal static class JbCostRecord
     ///     something this build cannot read as one.
     /// </summary>
     /// <remarks>
-    ///     <see cref="NumberStyles.None" /> is the whole guard: it refuses a sign, a separator and surrounding
-    ///     space, so a hand-edited or half-written file quotes nothing rather than quoting nonsense.
+    ///     <see cref="NumberStyles.None" /> is the whole guard: it refuses an empty value, a sign, a separator and
+    ///     surrounding space, so an entry that holds one of those quotes nothing rather than nonsense. An
+    ///     entry cut off inside its digits is still all digits: what is left is read as that many seconds.
+    ///     NUL characters after the digits are ignored, so the figure before them is quoted.
     /// </remarks>
     private static TimeSpan? Seconds(string line, string token)
     {

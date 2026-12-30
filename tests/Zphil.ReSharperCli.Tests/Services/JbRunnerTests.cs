@@ -313,6 +313,270 @@ public sealed class JbRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverAColdCache_StampsNoWarmMarker()
+    {
+        // The filter loads a few of the solution's projects, so the generation it leaves holds their
+        // share of the analysis and no more. A marker would report the next inspection warm, skip the
+        // pre-warm, and offer the generation as a seeding donor.
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(_config.CacheHome, _config.SolutionPath));
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        Directory.Exists(CacheHomes.GenerationPathFor(_config.CacheHome, _config.SolutionPath)).ShouldBeTrue();
+        JbWarmMarker.Exists(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterAfterAReset_LeavesTheResetOnRecord()
+    {
+        // The reset asked for a cold rebuild of the whole solution, which a filtered cleanup does
+        // not make, so seeding stays barred until an inspection or a solution-wide cleanup succeeds.
+        JbColdTombstone.Write(_config.SolutionPath, _config.CacheHome, NullLogger.Instance);
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(_config.CacheHome, _config.SolutionPath));
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        JbColdTombstone.Exists(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverAWarmCache_StampsTheMarkerAgain()
+    {
+        // A cache a whole-solution run made warm stays warm through a cleanup that reads part of it,
+        // so the marker's age is refreshed as any other successful run refreshes it.
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        CacheHomes.BackDateWarmMarker(_config.CacheHome, _config.SolutionPath, TimeSpan.FromHours(2));
+        JbWarmMarker.IsFreshWithin(_config.SolutionPath, _config.CacheHome, TimeSpan.FromHours(1), NullLogger.Instance).ShouldBeFalse();
+        StubExit(0, string.Empty);
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        JbWarmMarker.IsFreshWithin(_config.SolutionPath, _config.CacheHome, TimeSpan.FromHours(1), NullLogger.Instance).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverACacheAnotherBuildWrote_KeepsItsBuildAndNamesNoDonor()
+    {
+        // jb rebuilds another build's cache in place, and a filtered cleanup rebuilds only its
+        // projects' share. Stamping this build would call the rest warm; leaving the name would let that
+        // build's other checkouts seed from a cache this run has part rewritten.
+        ResolvedConfig config = Configs.Bare(_config.SolutionPath, _config.CacheHome, "2026.2.1");
+        CacheHomes.PlantWarmDonor(config.CacheHome, config.SolutionPath, "2026.2.0.2");
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        StubExit(0, string.Empty);
+
+        await _runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        WarmMarkerContent marker = ReadMarker(config);
+        marker.JbVersion.ShouldBe("2026.2.0.2");
+        marker.GenerationName.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverAResetThatLeftItsMarker_StampsNothingAndLeavesTheResetOnRecord()
+    {
+        // What a reset interrupted part way leaves: a nameless marker that still reads as warm by its
+        // age and build, and the tombstone. The generation on disk is not known to be whole.
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        JbWarmMarker.WithdrawGenerationName(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeTrue();
+        CacheHomes.BackDateWarmMarker(_config.CacheHome, _config.SolutionPath, TimeSpan.FromHours(2));
+        JbColdTombstone.Write(_config.SolutionPath, _config.CacheHome, NullLogger.Instance);
+        StubExit(0, string.Empty);
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        JbColdTombstone.Exists(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeTrue();
+        JbWarmMarker.IsFreshWithin(_config.SolutionPath, _config.CacheHome, TimeSpan.FromHours(1), NullLogger.Instance).ShouldBeFalse();
+        ReadMarker(_config).GenerationName.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterThatLeavesAFork_NamesNoGeneration()
+    {
+        // A fork that appears during the run is one the run built cold from a few projects, and a
+        // stamp would name it.
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        string ours = CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        var fork = string.Empty;
+        StubExit(0, string.Empty, () => fork = CacheHomes.PlantFork(_config.CacheHome, ours));
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        Directory.Exists(fork).ShouldBeTrue();
+        ReadMarker(_config).GenerationName.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_SecondFilteredCleanupOverTheMarkerAForkLeftNameless_NamesNoGeneration()
+    {
+        // The first cleanup leaves a fork and a nameless marker that still reads warm by its age and
+        // build. A second one that leaves the same directories must not stamp, or the marker would name
+        // the newest of them, the fork built from a few projects.
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        string ours = CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        var fork = string.Empty;
+        StubExit(0, string.Empty, () => fork = CacheHomes.PlantFork(_config.CacheHome, ours));
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        ReadMarker(_config).GenerationName.ShouldBeNull();
+        StubExit(0, string.Empty, () => Directory.SetLastWriteTimeUtc(fork, DateTime.UtcNow.AddMinutes(1)));
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        ReadMarker(_config).GenerationName.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterThatSwapsOneGenerationForAnother_NamesNeither()
+    {
+        // As many generations after the run as before, and one of them new: the new one is a fork the
+        // run built from a few projects, and a stamp would name it as the newest.
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        string ours = CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        string fork = CacheHomes.PlantFork(_config.CacheHome, ours);
+        var second = string.Empty;
+        StubExit(0, string.Empty, () =>
+        {
+            Directory.Delete(fork, true);
+            second = CacheHomes.PlantGeneration(_config.CacheHome, Path.GetFileName(ours).Replace(".00", ".02"));
+        });
+
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        Directory.Exists(second).ShouldBeTrue();
+        ReadMarker(_config).GenerationName.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterWhoseCacheHomeCannotBeListedAfterwards_StampsNothingAndWarnsNothing()
+    {
+        // A cache home that cannot be listed after the run is not known to hold the generations the run
+        // started with, so the marker is not refreshed; and a listing that failed is not one that found
+        // nothing, so it says nothing about jb's naming.
+        Assert.SkipWhen(
+            !OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess,
+            "A privileged process lists a directory whatever its mode.");
+        CapturingLoggerProvider logs = new();
+        JbRunner runner = JbRunners.Create(_processRunner, _runLock, logs: Logs.Capturing(logs));
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        IDisposable? unlistable = null;
+        try
+        {
+            StubExit(0, string.Empty, () => unlistable = DeniedAccess.ToListing(_config.CacheHome));
+
+            await runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        }
+        finally
+        {
+            unlistable?.Dispose();
+        }
+
+        logs.Entries.ShouldContain(
+            entry => entry.Message.Contains("stamps no warm marker"), "the run declines to stamp a cache it cannot list");
+        logs.Warnings.ShouldNotContain(
+            warning => warning.Message.Contains("left no cache generation directory matching"),
+            "a listing that failed found nothing about jb's naming");
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverAMarkerItCanNeitherReachNorSee_WarnsThatItStillNamesADonor()
+    {
+        // A marker that cannot be read, rewritten or deleted can also look absent, so a delete that failed
+        // reads as one that succeeded unless the marker is read again.
+        Assert.SkipWhen(
+            !OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess,
+            "A privileged process reaches a file whatever its directory's mode.");
+        CapturingLoggerProvider logs = new();
+        JbRunner runner = JbRunners.Create(_processRunner, _runLock, logs: Logs.Capturing(logs));
+        ResolvedConfig config = Configs.Bare(_config.SolutionPath, _config.CacheHome, "2026.2.1");
+        CacheHomes.PlantWarmDonor(config.CacheHome, config.SolutionPath, "2026.2.0.2");
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        string markerPath = JbWarmMarker.PathFor(config.SolutionPath, config.CacheHome);
+        IDisposable? unreachable = null;
+        try
+        {
+            StubExit(0, string.Empty, () => unreachable = DeniedAccess.ToReaching(markerPath));
+
+            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        }
+        finally
+        {
+            unreachable?.Dispose();
+        }
+
+        logs.Warnings.ShouldHaveSingleItem("a marker the run could not stop naming the generation is reported once")
+            .Message.ShouldContain("could be neither rewritten nor deleted");
+        ReadMarker(config).GenerationName.ShouldNotBeNull("the warning is true: the marker still names the generation");
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverAMarkerThatWillNotRewrite_DeletesIt()
+    {
+        // A marker another process holds open against writing keeps its generation name, and with it
+        // the offer of a cache this run part rewrote to that build's other checkouts. Deleted, it offers
+        // nothing.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to rewrite a file another handle opened without sharing writes.");
+        CapturingLoggerProvider logs = new();
+        JbRunner runner = JbRunners.Create(_processRunner, _runLock, logs: Logs.Capturing(logs));
+        ResolvedConfig config = Configs.Bare(_config.SolutionPath, _config.CacheHome, "2026.2.1");
+        CacheHomes.PlantWarmDonor(config.CacheHome, config.SolutionPath, "2026.2.0.2");
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        string markerPath = JbWarmMarker.PathFor(config.SolutionPath, config.CacheHome);
+        StubExit(0, string.Empty);
+
+        using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        }
+
+        File.Exists(markerPath).ShouldBeFalse();
+        logs.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterOverAMarkerThatWillNeitherRewriteNorDelete_WarnsThatItStillNamesADonor()
+    {
+        // Nothing this run can do stops the marker naming the generation, so the one record left of it is
+        // a warning.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to rewrite or delete a file another handle opened without sharing either.");
+        CapturingLoggerProvider logs = new();
+        JbRunner runner = JbRunners.Create(_processRunner, _runLock, logs: Logs.Capturing(logs));
+        ResolvedConfig config = Configs.Bare(_config.SolutionPath, _config.CacheHome, "2026.2.1");
+        CacheHomes.PlantWarmDonor(config.CacheHome, config.SolutionPath, "2026.2.0.2");
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        string markerPath = JbWarmMarker.PathFor(config.SolutionPath, config.CacheHome);
+        StubExit(0, string.Empty);
+
+        using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        }
+
+        logs.Warnings.ShouldHaveSingleItem("a marker that still names a part-rewritten generation is reported once")
+            .Message.ShouldContain("could be neither rewritten nor deleted");
+    }
+
+    [Fact]
+    public async Task RunAsync_CleanupThroughAFilterLeavingNoRecognisedGeneration_WarnsAboutTheNaming()
+    {
+        // A clean exit that left no directory carrying the computed hash is the naming drift a stamp
+        // reports, and a filtered run that stamps nothing still has to report it.
+        CapturingLoggerProvider logs = new();
+        JbRunner runner = JbRunners.Create(_processRunner, _runLock, logs: Logs.Capturing(logs));
+        SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
+        StubExit(0, string.Empty);
+
+        await runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+
+        logs.Warnings.ShouldHaveSingleItem("a filtered clean exit leaving no recognised generation warns once")
+            .Message.ShouldContain("left no cache generation directory matching its computed hash");
+    }
+
+    [Fact]
     public async Task RunAsync_RunFiredByATransplant_RecordsItAsSeededRatherThanCold()
     {
         // A solution about to be seeded reads as cold when its band is read, before the transplant
@@ -469,7 +733,7 @@ public sealed class JbRunnerTests : IDisposable
     {
         // A cold cleanup builds the whole solution's cache before it rewrites anything, so the cold
         // wording still holds for it: of the cache states, only warm changes the advice. The cap can still fall
-        // after the rewriting began, so the caller is told to check the working tree before retrying.
+        // after the rewriting began, so the caller is warned that files may already be rewritten.
         StubTimeout();
 
         var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, _config.SolutionPath], Ct));
@@ -712,8 +976,8 @@ public sealed class JbRunnerTests : IDisposable
     [Fact]
     public async Task RunAsync_RunsThatDidNotTimeOut_AnnounceNothing()
     {
-        // The signal means "a part-built cache and an idle user", which is true of a run killed at
-        // the cap and of nothing else. A clean run left the cache warm; a failed one left a problem no
+        // The signal means "an idle user and usually a part-built cache", which a run killed at the cap
+        // gives and nothing else does. A clean run left the cache warm; a failed one left a problem no
         // amount of speculative warming addresses.
         List<ResolvedConfig> announced = [];
         _runner.ForegroundRunTimedOut += announced.Add;
@@ -798,6 +1062,13 @@ public sealed class JbRunnerTests : IDisposable
         await Should.ThrowAsync<OperationCanceledException>(() => _runner.TryRunAsync(_config, ["inspectcode", _config.SolutionPath], cancelled.Token));
 
         await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    /// <summary>Reads every fact the warm marker of <paramref name="config" />'s solution holds.</summary>
+    private static WarmMarkerContent ReadMarker(ResolvedConfig config)
+    {
+        string markerPath = JbWarmMarker.PathFor(config.SolutionPath, config.CacheHome);
+        return JbWarmMarker.TryReadMarker(markerPath, config.CacheHome, NullLogger.Instance);
     }
 
     /// <summary>Returns a filter of one project of two, to be written under <paramref name="directory" />.</summary>

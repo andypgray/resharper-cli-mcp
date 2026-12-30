@@ -120,8 +120,8 @@ change from call to call. A warm run quotes nothing: measured over 31 warm runs 
 warm run's duration predicted the next one's within a factor of two 9 times, because what a warm run costs
 is set by how much source changed since the last one and nothing here observes that. Cold and seeded keep
 their figure, where the claim is minutes against seconds and either answer tells you whether to wait. A
-part-built cache records and quotes nothing either, two resumptions of differently killed runs not being
-comparable, and `resharper_reset_cache` clears the figures along with the warm marker.
+part-built cache records and quotes nothing either, since how much of the work one holds depends on where
+the run that left it stopped, and `resharper_reset_cache` clears the figures along with the warm marker.
 Every message sent once `jb` is running carries the elapsed time and the cap, so a call can be seen
 approaching the cap rather than reported as having hit it. There is no percentage: `jb` announces no file
 count up front and its analysis and inspection sweeps report different totals for the same solution, so
@@ -160,7 +160,17 @@ whole solution, over four alternating runs of each, with the same bytes written 
 The filter is one file per solution and cache home, under the temp directory in
 `Zphil.ReSharperCli/cleanup-filters/`, rewritten on each call with that call's projects. `jb` opens the cache
 of the solution a filter names, so a filtered cleanup shares the solution's cache: it queues behind any other
-run against the solution, and `resharper_reset_cache` drops what it built along with everything else.
+run against the solution, and `resharper_reset_cache` drops what it built along with everything else. It
+does not make that cache warm. Where no inspection or solution-wide cleanup has marked the cache, a filtered
+cleanup leaves it unmarked: the next run against it reports it as `part-built`, or replaces it by seeding
+where a same-named checkout has a warm cache to copy (see "Worktrees, clones, and copies of one
+repository"), the pre-warm is not skipped on its account, and no other checkout is seeded from it. Where a
+marker names the cache but the cleanup did not find it warm and leave it as it was, the cleanup takes the
+name out of the marker, or deletes the marker, so no checkout is seeded from it either. A marker that can be
+neither rewritten nor deleted, because another process holds it open, it is read-only, or the server is
+denied access to it, keeps the name and can still offer the cache to checkouts on the `jb` build it records,
+and the server logs a warning. Once the marker can be changed again, `resharper_reset_cache` drops the cache;
+until then a reset leaves the cache whole and reports why.
 
 A file's owner is the one project in the nearest directory above it that holds any, and the filter is used
 only when that project is provably the only one compiling the file. Every project's `Compile` items are read
@@ -246,14 +256,21 @@ which is why there is none.
 
 **At most one pass runs at a time**, and a pass is skipped when a run by the same `jb` build against that
 solution's cache succeeded within the last hour — a tool call counts, so working in a repo does not earn its
-next session a redundant analysis. A run by another build does not count, because `jb` rebuilds a cache
+next session a redundant analysis. A run through a solution filter counts only where it found the cache
+warm, since it loads some of the projects and leaves an unmarked cache unmarked. A run by another build does
+not count, because `jb` rebuilds a cache
 another build wrote. It is a full solution analysis when it does run (`--include` does not make `jb` do less
 work), so set `RESHARPER_MCP_PREWARM=off` if you would rather not spend the CPU.
 
 A pass is also **subject to the run cap** like any other `jb` run, and on a large cold solution running the
-whole cap and being killed is the ordinary shape rather than a fault. The log says `Capped` for that and
-`Cancelled` for a pass a tool call took the cache back from; both left the generation part-built, so neither
-is the `Skipped` that means no `jb` ever started. Nothing is reported to you either way.
+whole cap and being killed is the ordinary shape rather than a fault. The log says `Capped` for that, and
+`Cancelled` for a pass that a tool call took the cache back from or that the server's shutdown ended. A cold
+pass that was `Capped`, or `Cancelled` while its `jb` ran, usually leaves the generation part-built. Neither
+ending stamps a marker for the solution's cache or removes one, so a cache that already had a marker is still
+read by it. A pass can also be `Cancelled` before its analysis starts, as when the call arrives while the pass
+is reading the state of the cache. `Skipped` means that the pass stood aside and did not try to start its
+analysis. A pass whose process tree could not be killed at the cap is `Failed`. Nothing is reported to you in
+any of these cases.
 
 Exactly one thing arms another pass: **a tool call whose `jb` is killed at the run cap**. That is when
 speculative work is worth most — the cache is usually part-built and you are reading the error rather than
@@ -275,9 +292,10 @@ home. It is also the case least likely to survive: a cold whole-solution run is 
 cap, and the pre-warm cannot help, because it warms the solution the *server's* directory resolves while a
 session in a worktree passes its own `solutionPath` on every call.
 
-So when a call finds no cache generation for its solution — or only the part-built remnant of runs that
-never finished, which no successful run has marked — and a **same-named** solution's last successful run
-recorded one, the server copies that generation under the name `jb` will look for before starting the run.
+So when a call finds no cache generation for its solution — or only one with no marker, which is usually the
+part-built remnant of runs that never finished or of runs through a solution filter — and a **same-named**
+solution's last marked run recorded one, the server copies that generation under the name `jb` will look
+for before starting the run.
 Nothing needs configuring and nothing reports it.
 
 **It is a trade, not a free win.** A copied cache carries the donor's absolute paths, so `jb` re-keys it on
@@ -289,17 +307,25 @@ return where the same call was previously killed at the cap having produced noth
 where a cold run finishes in a few minutes anyway, the premium can cost more than the rebuild it replaced.
 It is aimed squarely at the first case.
 
-It gives up at the first doubt, silently, and the call proceeds exactly as it would have: no donor recorded,
-a donor a run currently holds, a copy that fails part way. It takes the same queue lock for the donor that
-it holds for the target, so it never reads a cache another `jb` is writing. It never replaces a cache a
-successful run produced: every such run leaves a marker beside the generation, and a marker means hands
-off. What it will replace is a generation with no marker at all — the part-built remnant of a first run
-that was killed, which is otherwise the one thing that could block the copy it needs for ever — and even
-then the whole copy is made and standing beside the remnant before anything is deleted, so a failure costs
-the copy rather than the cache. It never runs after a reset, because a reset is a request for a cold
-rebuild and is honoured until a run against that solution succeeds. `jb` remains the judge of what it was
-handed: it validates a cache it opens against its own format and rebuilds in place when it does not like
-it, so a copy it rejects costs the copy and nothing more.
+It gives up at the first doubt, silently, and the call proceeds exactly as it would have: no donor recorded, a
+donor a run currently holds, a copy that fails part way. It takes the same queue lock for the donor that it
+holds for the target, so it does not read a cache that a run on that lock is writing. It never replaces a cache
+with a marker beside it, and a marker means hands off. An inspection or a solution-wide cleanup of the solution
+itself that succeeds leaves one, unless the marker could not be written; a run through a solution filter leaves
+none where there was none, because it analysed the projects it loaded and no others. What seeding will replace
+is a generation with no marker at all. That is usually the remnant of a first run that was killed, or of such a
+run, which is otherwise the one thing that could block the copy it needs for ever. It can also be the work of a
+run that finished and left no marker: a `jb` you started yourself, or a run whose marker could not be written.
+Seeding replaces that too. In each case the whole copy is made and standing beside the old generation before
+anything is deleted, so a copy that fails costs the copy and not the cache. Where the old generation cannot be
+deleted whole, or the copy cannot be moved into its place, the copy is dropped, what is left of the old
+generation stays, and the run is at worst a cold one. It does not run after a reset that is on record, because a
+reset is a request for a cold rebuild and is honoured until an inspection or a solution-wide cleanup of the
+solution itself succeeds. The record is a file in the cache home, so a reset is not honoured
+where that record could not be written, which the log carries as a warning, or where it is there and cannot be
+looked up: the next run may then be seeded. `jb` remains the judge of what it was handed: it validates a cache it
+opens against its own format and rebuilds in place when it does not like it, so a copy it rejects costs the copy
+and nothing more.
 
 **The cache outlives the worktree.** Delete a `git worktree`, a clone or a copied directory and its
 generation stays in the cache home, addressed by the hash of a path with nothing on it — nothing rebuilds it
@@ -325,7 +351,9 @@ and never from a failed lookup. A checkout counts as gone only when all of this 
 - the first missing directory is not where a removable volume mounts: one level below `/Volumes`, or one or
   two below `/media` or `/run/media`, where an unmount removes the mount point itself. Those three directories
   count too when one of them is the missing one;
-- the last successful run against that path was at least 24 hours ago.
+- the run that last stamped its marker did so at least 24 hours ago. That run need not be the last one to
+  succeed: like any run through a solution filter, a filtered cleanup can succeed without stamping the marker
+  (see "What a cleanup loads").
 
 An unmounted drive that leaves no surviving directory, an empty mount point, or a missing directory in one
 of those three places has its caches left alone. Any other mount that removes its own mount point when it
@@ -351,21 +379,27 @@ cold or seeded. Give each machine its own `JB_CACHE_HOME`, or set `RESHARPER_MCP
 ones that share.
 
 **What the sweep leaves, `resharper_reset_cache` still reclaims.** The sweep knows a path only through a
-marker, so a generation no successful run ever marked, and one whose marker records no path, are never its to
+marker, so a generation no run ever marked, and one whose marker records no path, are never its to
 delete; nor is anything it cannot prove gone. Call `resharper_reset_cache` with `solutionPath` set to the path
 that checkout had, and it drops those generations exactly as it would for a live solution: the ownership proof
 is the same hash of the same string, and the generations belonging to other checkouts are named in the report
 and left where they are. A reclaim, by the tool or by the sweep, leaves no reset record, so a worktree created
 at that path later is seeded from a warm sibling like any other new checkout.
 
-That left-alone list is where you find the paths worth reclaiming next, because each entry names the solution
-its own last successful run was recorded against — `last warmed for "/repo/App.sln"`, or `, which no longer
-exists` where that path is gone. The recorded path is the only thing that can turn a generation directory
-back into a checkout: `jb` names it by a hash, and the hash is one-way. Two entries name no path. `last warmed
-by a run that recorded no path` is a marker from a release before this one, which the next successful run
-against that generation rewrites; `no successful run on record` is a generation nothing here ever stamped —
-a run killed at the cap, or a `jb` started outside this server's queue — and stays that way. Both are
-reclaimed the same way as any other, by naming the path if you know it.
+That left-alone list is where you find the paths worth reclaiming next, because an entry names the path read
+from its marker, where the run that last stamped it recorded its solution path —
+`last warmed for "/repo/App.sln"`, or `, which no longer exists` where that path is gone. The recorded path is the only thing
+that can turn a generation directory back into a checkout: `jb` names it by a hash, and the hash is one-way. Two
+kinds of entry name no path. `last warmed by a run that recorded no path` is a marker from a release before this
+one, which the next run to stamp it rewrites; `no successful run on record` is a generation no marker that could
+be read names. Its marker may be there and unreadable, and is read again at the next reset. Otherwise nothing
+here ever stamped it — a run killed at the cap, a run through a solution filter over a cache that was not yet
+warm, a run whose marker could not be written, or a `jb` started outside this server's queue — or its marker
+stopped naming it: a run through a solution filter that did not keep the cache warm, and a reset or a reclaim
+that stopped part way, each take the name out of the marker or delete the marker, and a later run can stamp the
+marker with another generation of the same solution. A generation with no marker stays that way until an
+inspection or a solution-wide cleanup of its solution succeeds and names it. Both are reclaimed the same way as
+any other, by naming the path if you know it.
 
 Upgrading `jb` is the routine case of that rebuild — JetBrains ships roughly thirty stable releases a year —
 so a generation the current build did not write is passed over as a donor, and one belonging to this
@@ -403,8 +437,9 @@ finished.
 The queue is a lock file, and the OS releases a dead holder's handle — but not the `jb` that holder
 started. So a client that kills the server rather than shutting it down (replacing the tool binary during
 an upgrade is the usual way) used to leave a `jb` running against a generation the next server would read
-as free, and that next run forked. A shutdown the client asks for has never had this problem: the server
-waits for a speculative `jb` to let go before exiting.
+as free, and that next run forked. A shutdown the client asks for seldom has this problem: the server
+cancels a speculative `jb` and waits a few seconds for it to let go before exiting. A `jb` that takes longer
+can still be running then, and so can one whose pre-warm started just as the one before it was ending.
 
 The server now binds each `jb` it starts to its own lifetime, with the strongest primitive the platform
 offers — and they are not equivalent. On **Windows** a job object with `KILL_ON_JOB_CLOSE` covers `jb` and
@@ -428,9 +463,19 @@ re-running the inspection returns the identical set, scoping it with `files` ret
 you do in the editor clears it. Only a real compilation error survives the build test — fix that instead.
 
 **The cure.** Call `resharper_reset_cache`. It deletes the solution's cache generation directories under
-the cache home, and the next inspect or cleanup rebuilds the index from cold. It takes the same queue lock
-the analysis tools take, so it waits for a run in flight rather than deleting the cache underneath it, and
-a run that starts meanwhile waits for the reset. Two things it does not wait for. A background pre-warm:
+the cache home, and the next inspect or cleanup rebuilds the index from cold, as long as the server's record
+of the reset holds (see "Worktrees, clones, and copies of one repository"). Where a generation will not
+delete, usually because another `jb` still has it open, the report names it and promises no cold rebuild:
+run the tool again once that run has finished. A very small `MAX_MCP_OUTPUT_TOKENS` can cut the report before
+that name, and what is left still says that the reset completed. The tool takes the same queue lock
+the analysis tools take, so it waits for a run in flight on that lock rather than deleting the cache
+underneath it, and a run that starts meanwhile waits for the reset. Not every run is on that lock: a `jb`
+started outside this server never is, nor is a run against another path that shares this cache (see "Another
+limit" under "Worktrees, clones, and copies of one repository"), and where the cache home cannot be created or
+the lock file's path or permissions are at fault, the reset goes ahead without the lock. The reset can then
+delete a cache such a run is using. Any other failure to open the lock file reads as another process holding
+it, so the reset waits, and fails if the file still will not open when the wait runs out. Two things it passes
+by on purpose. A background pre-warm:
 the reset cancels it and takes the generation once the killed `jb` has been reaped — a second or two, not
 the minutes the pass had left. And this server's own run on *another* solution, since a reset spawns no
 `jb` and its deletes take moments — charging it a place in that queue would put it behind minutes of
@@ -457,7 +502,8 @@ a package is unresolved, so `.CSharpErrors` arrive in essentially every file at 
 inspected before a build reported 13,990 of them among 17,971 findings. The index is not stale there; it is
 correct about a reference that is genuinely absent. `dotnet restore` and a build are the whole cure, and a
 reset is the wrong move: it drops the generation, blocks the seeding described under "Worktrees, clones,
-and copies of one repository" — a reset is honoured until a run succeeds — and buys a cold rebuild on top
+and copies of one repository" — a reset on record is honoured until an inspection or a solution-wide cleanup
+of the solution itself succeeds, which a run through a solution filter is not — and buys a cold rebuild on top
 of the build that was needed anyway. Reach for `resharper_reset_cache` only once the build is green and an
 inspect still reports the errors.
 

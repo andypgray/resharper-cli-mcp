@@ -149,8 +149,9 @@ public sealed class JbRunnerLoggingTests : IDisposable
     [Fact]
     public async Task RunAsync_GenerationWithNoMarker_ReadsTheCacheAsPartBuilt()
     {
-        // The remnant of a run that was killed. Neither warm nor quite cold, and the state that
-        // explains a run taking almost as long as a cold one on a cache home that looks populated.
+        // The remnant of a run that was killed, or of one through a solution filter. Neither warm nor quite
+        // cold, and the state that explains a run taking almost as long as a cold one on a cache home that
+        // looks populated.
         CacheHomes.PlantGenerationFor(_cacheHome, _solutionPath);
         StubExit(0);
 

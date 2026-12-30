@@ -104,8 +104,8 @@ internal sealed class JbRunner(
     ///     Raised when a call the user made hits the run cap, carrying the configuration that run used.
     /// </summary>
     /// <remarks>
-    ///     That moment, a part-built cache and an idle user, is when speculative work is worth most, and only
-    ///     this class sees it. Never raised from <see cref="TryRunAsync" />: a pass re-armed by its own timeout
+    ///     That moment, an idle user and usually a part-built cache, is when speculative work is worth most, and
+    ///     only this class sees it. Never raised from <see cref="TryRunAsync" />: a pass re-armed by its own timeout
     ///     would warm, hit the cap and re-arm for the life of the process. The <see cref="ResolvedConfig" />
     ///     travels with it so a listener warms the solution that failed, not whatever the server's working
     ///     directory resolves to (a different solution whenever a client points the server at a worktree), and
@@ -180,6 +180,8 @@ internal sealed class JbRunner(
             progress?.Seeding();
             bool seeded = await transplanter.TryTransplantAsync(config, cancellationToken);
 
+            bool throughFilter = filter is not null;
+
             // Read here rather than inside the spawn, and after the transplant decision: this is the state jb
             // is about to open, and it is quoted both by the run line inside the spawn and by the timeout
             // message outside it.
@@ -189,7 +191,9 @@ internal sealed class JbRunner(
             ProcessResult result;
             try
             {
-                result = await SpawnAsync(config, arguments, queueWait, ForACall, cache, progress, cancellationToken);
+                CompletedSpawn spawn = await SpawnAsync(
+                    config, arguments, queueWait, ForACall, cache, throughFilter, progress, cancellationToken);
+                result = spawn.Result;
             }
             catch (ProcessTimeoutException exception)
             {
@@ -266,17 +270,17 @@ internal sealed class JbRunner(
 
             // Zero queue wait: TryAcquire does not wait, so a lease in hand was uncontended. No progress
             // reporter: nobody is waiting on this run.
-            ProcessResult result = await SpawnAsync(
-                config, arguments, TimeSpan.Zero, Speculative, cache, null, speculative.Token);
+            CompletedSpawn spawn = await SpawnAsync(
+                config, arguments, TimeSpan.Zero, Speculative, cache, false, null, speculative.Token);
 
-            return result.ExitCode == 0 ? SpeculativeRunOutcome.Completed : SpeculativeRunOutcome.Failed;
+            return spawn.Result.ExitCode == 0 ? SpeculativeRunOutcome.Completed : SpeculativeRunOutcome.Failed;
         }
         catch (ProcessTimeoutException)
         {
             // Not a failure: ProcessRunner raises this only after killing the tree at the cap, while a jb that
             // decided something went wrong exits non-zero above. The cap protects a call the user is waiting on
-            // from a stuck jb, and a cold solution big enough to exceed it is the one pre-warming exists for. The
-            // generation is left part-built rather than untouched, so this is not NotStarted either.
+            // from a stuck jb, and a cold solution big enough to exceed it is the one pre-warming exists for. A
+            // jb ran until the cap and the marker is as it was, so this is not NotStarted either.
             return SpeculativeRunOutcome.Capped;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -293,12 +297,15 @@ internal sealed class JbRunner(
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A clean exit, and only a clean exit, stamps the warm marker, clears any cold tombstone a reset
-    ///         left (the cache this run rebuilt is the solution's own) and records what the run cost under its
-    ///         subcommand and the band it started in, unless no run is comparable with it. Every subcommand reaches
-    ///         them: an inspection or a solution-wide cleanup analyses the whole solution into this generation, and a
-    ///         cleanup through a filter builds its own projects' share of the same one. A run killed at the cap or
-    ///         one that exited non-zero reaches none of them.
+    ///         A clean exit, and only a clean exit, records what the run cost under its subcommand and the band
+    ///         it started in, unless no run is comparable with it. A clean exit of a run against the solution
+    ///         itself, an inspection or a solution-wide cleanup, also stamps the warm marker and clears any cold
+    ///         tombstone a reset left: the run analysed the whole solution into this generation, so the cache it
+    ///         leaves is the solution's own. A run through a solution filter (<paramref name="throughFilter" />)
+    ///         loads some of the projects and builds their share of the same
+    ///         generation, so it does both only where <see cref="KeptWarm" /> finds that it kept a warm cache warm.
+    ///         Otherwise it does neither, and <see cref="StopNamingADonor" /> settles the marker that is there. A run
+    ///         killed at the cap or one that exited non-zero reaches none of them.
     ///     </para>
     ///     <para>
     ///         The opening line is written before the spawn because the cache state and queue wait it carries
@@ -306,12 +313,13 @@ internal sealed class JbRunner(
     ///         than in <see cref="ProcessRunner" />, which cannot tell a run from a version probe.
     ///     </para>
     /// </remarks>
-    private async Task<ProcessResult> SpawnAsync(
+    private async Task<CompletedSpawn> SpawnAsync(
         ResolvedConfig config,
         IReadOnlyList<string> arguments,
         TimeSpan queueWait,
         string runKind,
         JbCacheState cache,
+        bool throughFilter,
         JbRunProgress? progress,
         CancellationToken cancellationToken)
     {
@@ -386,9 +394,34 @@ internal sealed class JbRunner(
             result.ExitCode,
             elapsed.ElapsedMilliseconds);
 
-        if (result.ExitCode != 0) return result;
+        if (result.ExitCode != 0) return new CompletedSpawn(result, false);
 
-        // The build is stamped alongside the generation: this run is what made the cache warm, so it is the
+        if (throughFilter)
+        {
+            JbCacheState left = JbCacheState.Read(
+                config.SolutionPath, config.CacheHome, false, config.JbVersion, null, logger);
+
+            // A clean exit that left no directory this server recognises is the drift a stamp would report.
+            if (left.Generations is { Count: 0 }) WarnOnceAboutUnrecognisedNaming(config);
+
+            // Read after the run, which wrote no marker: the lease keeps every other writer out.
+            string markerPath = JbWarmMarker.PathFor(config.SolutionPath, config.CacheHome);
+            string? namedGeneration = JbWarmMarker.TryReadMarker(markerPath, config.CacheHome, logger).GenerationName;
+
+            if (!KeptWarm(cache, left, namedGeneration))
+            {
+                StopNamingADonor(config);
+
+                logger.LogDebug(
+                    "jb {Subcommand} ran through a solution filter over a cache it did not find warm and leave unchanged, so it stamps no warm marker for {SolutionPath}",
+                    subcommand,
+                    config.SolutionPath);
+
+                return new CompletedSpawn(result, false);
+            }
+        }
+
+        // The build is stamped alongside the generation: this run is what left the cache warm, so it is the
         // one thing that can say which jb warmed it, and the next run compares its own against it.
         StampOutcome stamped = JbWarmMarker.Stamp(config.SolutionPath, config.CacheHome, logger, config.JbVersion);
         if (stamped == StampOutcome.NoGenerationMatched) WarnOnceAboutUnrecognisedNaming(config);
@@ -402,7 +435,49 @@ internal sealed class JbRunner(
         if (cache is { CostBand: { } band, ComparableRun: { } comparableRun })
             JbCostRecord.Stamp(config.SolutionPath, config.CacheHome, comparableRun, band, elapsed.Elapsed, logger);
 
-        return result;
+        return new CompletedSpawn(result, true);
+    }
+
+    /// <summary>
+    ///     Determines whether a run through a filter kept a warm cache warm: the cache was warm when the run
+    ///     started, no reset was on record, the marker names a generation, and the generations on disk are the
+    ///     ones it started with.
+    /// </summary>
+    /// <remarks>
+    ///     A nameless marker reads as warm by its age and build alone, whether a reset, a reclaim or an earlier
+    ///     run through a filter withdrew the name, and a generation that appeared during the run is a fork the run
+    ///     built cold, which a stamp would name as the newest. So each is its own refusal. A cache home that
+    ///     cannot be read on either side is not known to be warm.
+    /// </remarks>
+    private static bool KeptWarm(JbCacheState found, JbCacheState left, string? namedGeneration)
+    {
+        if (found.Kind != JbCacheKind.Warm || found.ResetRecorded || namedGeneration is null) return false;
+        if (found.Generations is not { } before || left.Generations is not { } after) return false;
+
+        return before.Count == after.Count && !after.Except(before, StringComparer.Ordinal).Any();
+    }
+
+    /// <summary>
+    ///     Stops the warm marker naming a generation a run through a filter did not keep warm, so that a partly
+    ///     analysed one is offered to no checkout as a donor: withdraws the name, and deletes a marker that cannot
+    ///     be rewritten.
+    /// </summary>
+    /// <remarks>
+    ///     A withdrawn name keeps the marker's build and write time, so the cache still reads as warm, or as
+    ///     another build's, and is not replaced by seeding. A deleted marker leaves the generation unmarked, which
+    ///     names no donor either. A marker that can be neither rewritten nor deleted still names the generation to
+    ///     the siblings of the build it records, and this server can do nothing more about it, so it warns.
+    /// </remarks>
+    private void StopNamingADonor(ResolvedConfig config)
+    {
+        if (JbWarmMarker.WithdrawGenerationName(config.SolutionPath, config.CacheHome, logger)) return;
+        if (JbWarmMarker.TryRetire(config.SolutionPath, config.CacheHome, logger)) return;
+
+        logger.LogWarning(
+            "The jb warm marker for solution {SolutionPath} in cache home {CacheHome} could be neither rewritten nor deleted after a run through a solution filter, "
+            + "so it may still name a cache generation that run part built as a seeding donor; resharper_reset_cache drops it once the marker can be changed",
+            config.SolutionPath,
+            config.CacheHome);
     }
 
     /// <summary>
@@ -611,4 +686,10 @@ internal sealed class JbRunner(
 
         return trimmed[start..];
     }
+
+    /// <summary>
+    ///     Represents the result of a <c>jb</c> that exited, and whether the run left the cache generation warm:
+    ///     <paramref name="LeftCacheWarm" /> is true only where the run reached the warm marker's stamp.
+    /// </summary>
+    private sealed record CompletedSpawn(ProcessResult Result, bool LeftCacheWarm);
 }

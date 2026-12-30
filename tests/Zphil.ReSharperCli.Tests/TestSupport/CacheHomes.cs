@@ -174,7 +174,7 @@ internal static class CacheHomes
 
     /// <summary>
     ///     Moves the write time of <paramref name="solutionPath" />'s warm marker <paramref name="age" /> into
-    ///     the past, as if its last successful run were that long ago.
+    ///     the past, as if it were last stamped that long ago.
     /// </summary>
     public static void BackDateWarmMarker(string cacheHome, string solutionPath, TimeSpan age)
     {

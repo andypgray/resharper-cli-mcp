@@ -8,8 +8,9 @@ using Zphil.ReSharperCli.Tests.TestSupport;
 namespace Zphil.ReSharperCli.Tests.Execution;
 
 /// <summary>
-///     Pins the failure direction of <see cref="JbColdTombstone" />: every failure mode must read as "reset",
-///     because the only thing a "no" permits is refilling a cache the user asked to be rid of.
+///     Pins the failure direction of <see cref="JbColdTombstone" />: a cache home it cannot address reads as
+///     "reset", because a "no" permits refilling a cache the user asked to be rid of, and a write or a clear
+///     that fails does not throw.
 /// </summary>
 public sealed class JbColdTombstoneTests : IDisposable
 {
@@ -78,8 +79,8 @@ public sealed class JbColdTombstoneTests : IDisposable
     [Fact]
     public void Write_CacheHomeThatCannotHoldIt_DoesNotThrow()
     {
-        // This runs at the end of a reset that has already deleted directories, so throwing would
-        // fail a call whose work is done.
+        // A reset writes this before it deletes any generation, so a throw here would stop the reset with the
+        // cache still in place.
         string blocked = CacheHomes.BlockedCacheHome(_environment);
 
         Should.NotThrow(() => JbColdTombstone.Write(SolutionPath, blocked, NullLogger.Instance));

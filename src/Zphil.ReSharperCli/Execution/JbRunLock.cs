@@ -42,6 +42,20 @@ namespace Zphil.ReSharperCli.Execution;
 /// </remarks>
 internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
 {
+    /// <summary>
+    ///     What the contention error says when the wait ended at the gate, which only this process takes.
+    /// </summary>
+    private const string HeldByThisServer =
+        "The holder is this server's own work on that cache, such as an inspect or cleanup of this solution "
+        + "that is still running. Retry once it has finished.";
+
+    /// <summary>What the contention error says when the gate was won and the lock file would not open.</summary>
+    /// <remarks>Why the file would not open is not known here, so the holder is described and not asserted.</remarks>
+    private const string LockFileWouldNotOpen =
+        "Nothing inside this server holds it. The cache's lock file would not open, which is how another "
+        + "process holding it reads, such as another session's server running an inspect, a cleanup, a reset or "
+        + "its own pre-warm against this solution. Retry once it has finished.";
+
     private static readonly TimeSpan RetryInterval = TimeSpan.FromMilliseconds(250);
 
     /// <summary>
@@ -95,7 +109,7 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
 
         SemaphoreSlim gate = _gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(Remaining(waited), cancellationToken).ConfigureAwait(false))
-            throw Contended(solutionPath);
+            throw Contended(solutionPath, HeldByThisServer);
 
         try
         {
@@ -118,8 +132,8 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
     ///     Logs how long this caller queued, and whether the lock it got is the cross-process one.
     /// </summary>
     /// <remarks>
-    ///     Nothing else records that a call spent minutes behind another session's <c>jb</c>, which from outside
-    ///     looks like a slow run.
+    ///     Nothing else records that a call spent minutes behind another holder, which from outside looks like a
+    ///     slow run.
     /// </remarks>
     private void ReportAcquisition(string solutionPath, TimeSpan waited, bool crossProcess)
     {
@@ -128,7 +142,7 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
         if (waited >= NotableWait)
         {
             logger.LogInformation(
-                "Queued {WaitedMs} ms for the ReSharper cache generation of {SolutionPath} before another jb run released it ({LockScope})",
+                "Queued {WaitedMs} ms for the ReSharper cache generation of {SolutionPath} before taking its lock ({LockScope})",
                 (long)waited.TotalMilliseconds,
                 solutionPath,
                 scope);
@@ -320,7 +334,7 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
             }
             catch (IOException exception) when (IsContention(exception))
             {
-                throw Contended(solutionPath);
+                throw Contended(solutionPath, LockFileWouldNotOpen);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
             {
@@ -408,23 +422,28 @@ internal sealed class JbRunLock(TimeSpan maxWait, ILogger<JbRunLock> logger)
     }
 
     /// <summary>
-    ///     Determines whether a failure to open the lock file means another holder has it, rather than a problem
-    ///     with the path itself.
+    ///     Determines whether a failure to open the lock file is read as another holder having it, rather than as
+    ///     a problem with the path itself.
     /// </summary>
     /// <remarks>
-    ///     A path problem is permanent, so it has to degrade at once rather than burn the whole wait budget.
+    ///     A path problem is permanent, so it has to degrade at once rather than burn the whole wait budget. Every
+    ///     other <see cref="IOException" /> is read as a holder, a fault of the disk included.
     /// </remarks>
     private static bool IsContention(IOException exception)
     {
         return exception is not (DirectoryNotFoundException or FileNotFoundException or PathTooLongException);
     }
 
-    private UserErrorException Contended(string solutionPath)
+    /// <summary>Builds the error for a wait that ran out, closing with <paramref name="holder" />.</summary>
+    /// <remarks>
+    ///     It opens on the wait and not on a <c>jb</c> run: a cache reset takes this lock and runs none.
+    /// </remarks>
+    private UserErrorException Contended(string solutionPath, string holder)
     {
         return new UserErrorException(
-            $"Another jb run already holds the ReSharper cache for \"{solutionPath}\" and did not finish within {DurationFormatter.Format(MaxWait)}.\n"
+            $"Gave up waiting for the ReSharper cache for \"{solutionPath}\" after {DurationFormatter.Format(MaxWait)}.\n"
             + "Work against one solution's cache is serialized on purpose: a second concurrent jb cannot share the warm cache, so it silently forks a new empty one and both runs get slower — and a reset deleting a generation mid-run would take it out from under whoever was using it.\n"
-            + "A speculative pre-warm inside this server always yields, so the holder is another session: its inspect, its cleanup, or its own pre-warm. Retry once that run has finished.");
+            + holder);
     }
 
     private TimeSpan Remaining(Stopwatch waited)

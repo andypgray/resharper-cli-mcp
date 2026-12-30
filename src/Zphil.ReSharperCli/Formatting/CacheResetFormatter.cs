@@ -14,9 +14,13 @@ namespace Zphil.ReSharperCli.Formatting;
 internal static class CacheResetFormatter
 {
     /// <summary>
-    ///     The sentence that closes a cut-short reset report, so it cannot read as fewer generations deleted:
-    ///     the directories are already gone.
+    ///     The sentence that closes a cut-short reset report, so it cannot read as a reset that stopped part
+    ///     way: the reset had run to its end before the report was rendered.
     /// </summary>
+    /// <remarks>
+    ///     It is added whatever the cut removed, and the failures are listed after the drops, so a cut ahead of
+    ///     them closes on this sentence over generations that would not delete and are no longer named.
+    /// </remarks>
     internal const string ResetRanInFull = "The reset itself completed; only the report was cut short.";
 
     private const string ColdNextCall =
@@ -41,6 +45,19 @@ internal static class CacheResetFormatter
         "The solution file does not exist, so nothing rebuilds this cache. A checkout created at that path "
         + "later starts like any other new one, seeded from a sibling checkout where one is warm.";
 
+    /// <summary>
+    ///     What a reset closes with when it dropped some of the solution's generations and could not drop
+    ///     the rest.
+    /// </summary>
+    /// <remarks>
+    ///     Which generation <c>jb</c> opens next is its own choice, so this promises no cold rebuild: one
+    ///     left on disk may be the index the caller meant to discard. It does not say that one is left, because
+    ///     a delete also fails when something else has taken the directory away.
+    /// </remarks>
+    private const string NotFullyReset =
+        "A generation that was not dropped may still be on disk, so the next inspect or cleanup may reopen it rather "
+        + "than rebuild the cache from cold.";
+
     public static string Format(CacheResetOutcome outcome)
     {
         List<string> lines = [];
@@ -61,8 +78,7 @@ internal static class CacheResetFormatter
         {
             lines.Add($"Could not drop {outcome.Failures.Count} generation(s):");
 
-            // The reason is whatever the filesystem said, and some of its messages span lines; each failure
-            // gets one list item, so the flattening is this report's layout rule and is applied here.
+            // A reason can be a filesystem message that spans lines, and each failure gets one list item.
             lines.AddRange(outcome.Failures.Select(failure => $"  - {failure.Name}: {ConfigWarningBanner.SingleLine(failure.Reason)}"));
             lines.Add(
                 "A generation that will not delete is usually one another jb still has open. Retry once it has "
@@ -81,12 +97,18 @@ internal static class CacheResetFormatter
             if (outcome.LeftAlone.Any(NeedsReclaiming)) lines.Add(ReclaimHint);
         }
 
-        // Only true if something went: a reset that dropped nothing left the cache as warm (or as stale) as
-        // it found it, and saying otherwise would send the caller to wait out a cold run that is not going to
-        // happen.
-        if (outcome.Dropped.Count > 0) lines.Add(outcome.SolutionFileExists ? ColdNextCall : NothingRebuildsThis);
+        // A reset that dropped none has said so above, so it closes with nothing.
+        if (outcome.Dropped.Count > 0) lines.Add(Closing(outcome));
 
         return string.Join("\n", lines);
+    }
+
+    /// <summary>Chooses the sentence a reset that dropped something closes with.</summary>
+    private static string Closing(CacheResetOutcome outcome)
+    {
+        if (!outcome.SolutionFileExists) return NothingRebuildsThis;
+
+        return outcome.Failures.Count > 0 ? NotFullyReset : ColdNextCall;
     }
 
     /// <summary>Formats one left-alone generation as its list item: the name, and whose it is.</summary>

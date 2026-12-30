@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Win32.SafeHandles;
 using Shouldly;
 using Xunit;
@@ -107,10 +108,59 @@ public sealed class JbRunLockTests : IDisposable
 
         var exception = await Should.ThrowAsync<UserErrorException>(() => runLock.AcquireAsync(SolutionPath, _cacheHome, Ct));
 
-        // Running anyway is the bug, so the caller is told what is in flight and to retry.
-        exception.Message.ShouldContain(SolutionPath);
-        exception.Message.ShouldContain("already holds the ReSharper cache");
+        // Running anyway is the bug, so the caller is told what it waited for and to retry. The holder may be
+        // a reset, which runs no jb, so no part of the message says that a jb run has the cache.
+        exception.Message.ShouldStartWith($"Gave up waiting for the ReSharper cache for \"{SolutionPath}\" after 1 second.\n");
         exception.Message.ShouldContain("Retry");
+        exception.Message.ShouldContain("an inspect, a cleanup, a reset or its own pre-warm");
+        exception.Message.ShouldNotContain("jb run");
+        exception.Message.ShouldContain("Nothing inside this server holds it");
+        exception.Message.ShouldNotContain("this server's own work");
+    }
+
+    [Fact]
+    public async Task AcquireAsync_WaitCapExceededBehindThisProcess_NamesThisServerAsTheHolder()
+    {
+        // The holder went through this lock, so the second caller's wait ends at the in-process gate and
+        // never reaches the lock file.
+        JbRunLock runLock = JbRunners.Lock(ShortWait);
+        using IDisposable held = await runLock.AcquireAsync(SolutionPath, _cacheHome, Ct);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => runLock.AcquireAsync(SolutionPath, _cacheHome, Ct));
+
+        exception.Message.ShouldStartWith($"Gave up waiting for the ReSharper cache for \"{SolutionPath}\" after 1 second.\n");
+        exception.Message.ShouldContain("The holder is this server's own work on that cache");
+        exception.Message.ShouldNotContain("jb run");
+        exception.Message.ShouldNotContain("Nothing inside this server holds it");
+    }
+
+    [Fact]
+    public async Task AcquireAsync_AfterANotableWaitOnTheLockFile_LogsTheWaitWithoutNamingAJbRun()
+    {
+        // The holder is known only by a file that would not open, so the line gives the length of the
+        // wait and leaves the holder unnamed.
+        CapturingLoggerProvider logs = new();
+        JbRunLock runLock = JbRunners.Lock(Generous, Logs.Capturing(logs));
+
+        await AcquireBehindAnotherProcessAsync(runLock, JbRunLock.NotableWait + TimeSpan.FromMilliseconds(200), Ct);
+
+        LogEntry waited = logs.ShouldHaveSingleLineWith("LockScope");
+        waited.Level.ShouldBe(LogLevel.Information);
+        waited.Message.ShouldEndWith($"for the ReSharper cache generation of {SolutionPath} before taking its lock (cross-process)");
+    }
+
+    [Fact]
+    public async Task AcquireAsync_CancelledBehindTheLockFile_LeavesTheFileFreeOnceItsHolderLetsGo()
+    {
+        // The queued caller and the stand-in for its holder both end on the token, and neither may keep the
+        // file: a handle left behind would hold off the next caller for this solution.
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        Task queued = AcquireBehindAnotherProcessAsync(JbRunners.Lock(Generous), Generous, cancelling.Token);
+        await cancelling.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => queued);
+
+        Should.NotThrow(() => OpenLockFileExclusively().Dispose());
     }
 
     [Fact]
@@ -286,7 +336,7 @@ public sealed class JbRunLockTests : IDisposable
         // and this is also the gate-leak guard: TryAcquire takes the in-process semaphore, then finds it cannot
         // open the lock file and *returns* null rather than throwing, so a release-on-throw does not cover it. A
         // leak here would be paid by a real call: it would queue against nothing, burn the whole wait cap, and
-        // fail with a contention error naming a run that never existed.
+        // fail with a contention error naming a holder that never existed.
         JbRunLock runLock = JbRunners.Lock(ShortWait);
         Directory.CreateDirectory(LockFilePath());
         runLock.TryAcquire(SolutionPath, _cacheHome).ShouldBeNull();
@@ -370,6 +420,29 @@ public sealed class JbRunLockTests : IDisposable
     }
 
     [Fact]
+    public async Task TryAcquireByKeyAsync_CancelledWhileItWaitsOnTheLockFile_GivesTheGateBack()
+    {
+        // The gate-leak guard for the way out that is a throw. The gate is free and the lock file is
+        // not, so the call comes back at its first wait, the retry delay, holding the gate; it is cancelled there.
+        JbRunLock runLock = JbRunners.Lock(ShortWait);
+        string key = JbSidecar.ComputeKey(SolutionPath, _cacheHome);
+        TimeSpan patience = TimeSpan.FromSeconds(2);
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        await using (OpenLockFileExclusively())
+        {
+            Task<IDisposable?> polling = runLock.TryAcquireByKeyAsync(_cacheHome, key, patience, cancelling.Token);
+            await cancelling.CancelAsync();
+
+            await Should.ThrowAsync<OperationCanceledException>(() => polling);
+        }
+
+        // With the other holder gone, only a gate the cancelled caller kept can refuse the next one.
+        using IDisposable? next = runLock.TryAcquire(SolutionPath, _cacheHome);
+        next.ShouldNotBeNull("the cancelled caller kept the in-process gate, so no later caller of this generation can take it");
+    }
+
+    [Fact]
     public async Task TryAcquireByKeyAsync_CacheHomeIsNotAValidPath_SkipsInsteadOfThrowing()
     {
         // A cache home no path API will accept. This runs on the way into a copy nobody asked for,
@@ -377,6 +450,27 @@ public sealed class JbRunLockTests : IDisposable
         JbRunLock runLock = JbRunners.Lock(ShortWait);
 
         (await runLock.TryAcquireByKeyAsync(CacheHomes.UnaddressableCacheHome(_cacheHome), "abc123", ShortWait, Ct)).ShouldBeNull();
+    }
+
+    /// <summary>
+    ///     Takes the lock from behind another server process that holds its file for <paramref name="heldFor" />,
+    ///     and releases it again.
+    /// </summary>
+    /// <remarks>
+    ///     A cancelled wait keeps the file held until the queued caller has ended, so that caller cannot be
+    ///     granted a lease nothing here would dispose.
+    /// </remarks>
+    private async Task AcquireBehindAnotherProcessAsync(JbRunLock runLock, TimeSpan heldFor, CancellationToken cancellationToken)
+    {
+        await using FileStream otherProcess = OpenLockFileExclusively();
+
+        Task<IDisposable> queued = runLock.AcquireAsync(SolutionPath, _cacheHome, cancellationToken);
+        await Task.WhenAny(queued, Task.Delay(heldFor, cancellationToken));
+
+        // Let go here because the queued caller cannot be granted before it; the using covers a cancelled wait.
+        // ReSharper disable once DisposeOnUsingVariable
+        if (!cancellationToken.IsCancellationRequested) await otherProcess.DisposeAsync();
+        (await queued).Dispose();
     }
 
     private string LockFilePath()

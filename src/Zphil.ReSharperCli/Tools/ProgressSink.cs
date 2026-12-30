@@ -58,6 +58,11 @@ internal sealed class ProgressSink(Func<int, string, Task> send, ILogger logger)
     ///     Closes the sink and waits out everything it has already accepted, so no frame can be written after
     ///     the result of the call this sink belongs to.
     /// </summary>
+    /// <remarks>
+    ///     The wait takes no cancellation token, and neither does a send, so a transport write that never
+    ///     completes keeps a cancelled call's handler here, after the work it reported on has ended and let go
+    ///     of the cache.
+    /// </remarks>
     public async ValueTask DisposeAsync()
     {
         Task tail;

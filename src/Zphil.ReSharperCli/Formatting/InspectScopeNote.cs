@@ -47,7 +47,9 @@ internal static class InspectScopeNote
     /// </summary>
     /// <remarks>
     ///     The caller classifies the entries before the run, so this reads nothing from disk. Wildcards are not
-    ///     among them: <c>jb</c> expands those, and this server cannot say what they matched.
+    ///     among them: <c>jb</c> expands those, and this server cannot say what they matched. An entry listed
+    ///     here is still handed to <c>jb</c>, so a file created at its path while the call queues can draw
+    ///     findings under a note that says it was not inspected.
     /// </remarks>
     public static string For(IReadOnlyList<string> missing, int scopeCount, string solutionDirectory)
     {

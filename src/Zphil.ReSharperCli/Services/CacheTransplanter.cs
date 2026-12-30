@@ -119,10 +119,17 @@ internal sealed class CacheTransplanter(
         // "this solution has no generations at all" would find the donor's and never fire.
         //
         // What makes generations that are already there replaceable is the marker's absence, and nothing
-        // else. Every successful run stamps one, so any marker (the empty form included) says a run produced
-        // what is on disk and this has no business touching it. No marker at all says no run against this path
-        // ever finished, leaving the part-built remnant of one that was killed: worth less than the copy, and
-        // were it protected, a first run that dies at the cap would never be seeded again.
+        // else. A whole-solution run that succeeds stamps one, so any marker (the empty form included) is
+        // taken to say a run produced what is on disk, and this has no business touching it. No marker at
+        // all says no whole-solution run against this path is on record, which is what the part-built
+        // remnant of one that was killed, or of a run through a solution filter, looks like: taken to be
+        // worth less than the copy, and were it protected, a first run that dies at the cap would never be
+        // seeded again.
+        //
+        // A marker left with none of its solution's generations on disk is the exception to that reading. It
+        // does not stop a seed: the copy takes the first generation's name, which that marker can record, and
+        // until a run against it succeeds the marker then vouches for a cache no run has validated. A run
+        // killed at the cap leaves the marker in place, so the next call finds the copy protected.
         JbSolutionGenerations generations = JbCacheGenerations.FindFor(config.CacheHome, config.SolutionPath);
         if (generations.Owned.Count > 0 && JbWarmMarker.Exists(config.SolutionPath, config.CacheHome, logger))
         {
@@ -155,6 +162,8 @@ internal sealed class CacheTransplanter(
         // may have been deleting that generation: a reset, which clears the marker, or a reclaim of a checkout
         // that is gone, which withdraws the name before its first delete. So the marker is read again inside
         // the lease, and a generation it no longer names is not copied.
+        // The build is not compared again: a donor that a run of another jb build stamped in between is copied,
+        // at the cost FindDonor gives for a donor of another build.
         WarmMarkerContent underLease = JbWarmMarker.TryReadMarker(donor.MarkerPath, config.CacheHome, logger);
         if (!string.Equals(underLease.GenerationName, donor.GenerationName, JbCacheGenerations.NameComparison))
         {
@@ -177,10 +186,12 @@ internal sealed class CacheTransplanter(
     /// </summary>
     /// <remarks>
     ///     Donors are found through the warm markers rather than by reading directory names, because a
-    ///     directory only says a cache exists while a marker says a <c>jb</c> run against it finished cleanly:
-    ///     the difference between a cache worth copying and the abandoned husk of a run that was killed. The
-    ///     first candidate is the only one tried, since falling through to a second-best donor would spend the
-    ///     caller's time on a chain of attempts to save a cold run that is already running late.
+    ///     directory only says a cache exists while a marker records that a <c>jb</c> run finished cleanly. That
+    ///     is evidence of a cache worth copying, not proof. A marker that outlived the generations it was
+    ///     stamped for offers as a donor whichever directory has since taken the name it records, and a
+    ///     generation no marker names is not offered, in either case whether or not a run against that directory
+    ///     finished. The first candidate is the only one tried, since falling through to a second-best donor
+    ///     would spend the caller's time on a chain of attempts to save a cold run that is already running late.
     /// </remarks>
     private Donor? FindDonor(ResolvedConfig config)
     {
@@ -211,7 +222,7 @@ internal sealed class CacheTransplanter(
 
     /// <summary>
     ///     Copies the donor's tree into place, replacing whichever <paramref name="replaced" /> generations are
-    ///     there: the leftovers of runs that never finished, and usually none.
+    ///     there: the ones no whole-solution run is on record for, and usually none.
     /// </summary>
     /// <remarks>
     ///     Built under a name <c>jb</c> and this server's own reset both ignore, and moved into position at the
@@ -256,7 +267,7 @@ internal sealed class CacheTransplanter(
             if (replaced.Count > 0)
             {
                 logger.LogInformation(
-                    "Seeded the ReSharper cache for solution {SolutionPath} by copying {DonorGeneration} ({DonorBytes} bytes across {DonorFiles} files in {CopiedMs} ms) over {ReplacedGenerations}, the part-built remnant of a run that never finished; the run about to start re-keys it",
+                    "Seeded the ReSharper cache for solution {SolutionPath} by copying {DonorGeneration} ({DonorBytes} bytes across {DonorFiles} files in {CopiedMs} ms) over {ReplacedGenerations}, which no whole-solution run is on record against; the run about to start re-keys it",
                     solutionPath,
                     Path.GetFileName(donorPath),
                     bytes,
@@ -302,7 +313,7 @@ internal sealed class CacheTransplanter(
     /// </summary>
     /// <remarks>
     ///     Nothing there is the ordinary case and is clear for free; what this exists for is the part-built
-    ///     remnant <see cref="SeedAsync" /> has just proved no successful run produced. A recursive delete removes
+    ///     remnant <see cref="SeedAsync" /> has just found no marker vouching for. A recursive delete removes
     ///     what it can before it throws, so one that fails discards the copy and leaves what survived of the
     ///     remnant to the run about to start, at worst a cold run. A file at the slot is not a directory to
     ///     delete and reads as clear, so it goes on to fail at the move.
@@ -334,9 +345,11 @@ internal sealed class CacheTransplanter(
     /// </summary>
     /// <remarks>
     ///     It runs after the rename and is best effort, which together shrink the delete the seeding depends on
-    ///     to one directory. A fork that will not go costs disk and nothing else: <c>jb</c> opens the first generation,
-    ///     which is the one just seeded, and the marker the next successful run stamps names that one too, so a
-    ///     survivor is reclaimed by the next cache reset rather than being worth failing over.
+    ///     to one directory. A fork that will not go is not worth failing the seeding over: the copy is in place, and
+    ///     a cache reset takes the fork with the solution's other generations where it can. Until the fork goes, a run
+    ///     that stamps the warm marker may name it instead of the copy, and so offer it to other checkouts as a
+    ///     donor, because a stamp names the most recently written of the solution's generations and breaks a tie
+    ///     towards the name that sorts last.
     /// </remarks>
     private void SweepReplacedForks(string targetPath, IReadOnlyList<JbCacheGeneration> replaced)
     {
@@ -368,9 +381,12 @@ internal sealed class CacheTransplanter(
     /// <remarks>
     ///     By hand rather than a library helper, so cancellation lands between files rather than only between
     ///     whole trees: a cache generation is hundreds of megabytes, and the caller cancels when the user's own
-    ///     run wants to start. Reparse points are stepped over rather than followed. Nothing <c>jb</c> writes
-    ///     contains one, so skipping costs nothing, and following one in a cache home somebody has been
-    ///     rearranging could copy a directory tree into itself.
+    ///     run wants to start. A directory inside the tree that is a reparse point is stepped over rather than
+    ///     followed. Nothing <c>jb</c> writes contains one, so skipping costs nothing, and following one in a
+    ///     cache home somebody has been rearranging could copy a directory tree into itself. The donor's own
+    ///     directory is not checked, so where that is a link the copy reads the directory it points at.
+    ///     A file that is a symbolic link is not stepped over: <see cref="File.Copy(string,string)" /> copies
+    ///     what it points at.
     /// </remarks>
     /// <returns>The bytes and file count copied.</returns>
     private static (long Bytes, int Files) CopyTree(

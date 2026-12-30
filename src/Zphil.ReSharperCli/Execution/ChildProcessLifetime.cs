@@ -40,9 +40,10 @@ internal readonly record struct SpawnCommand(string FileName, IReadOnlyList<stri
 ///         shows up only in its own absence is one nobody can confirm is working.
 ///     </para>
 ///     <para>
-///         Every failure here leaves a child unguarded and nothing worse: a job that will not create, a
-///         <c>setpriv</c> that is absent or too old, an assignment the kernel refuses. Nothing about a run
-///         depends on this having worked.
+///         A failure here leaves a child unguarded and nothing worse: a job that will not create, a
+///         <c>setpriv</c> that is absent or too old, an assignment the kernel refuses. The exception is a
+///         <c>setpriv</c> removed after the probe found it: its path is kept for the life of the process, so
+///         each wrapped spawn fails to start for as long as nothing runnable is at that path.
 ///     </para>
 ///     <para>
 ///         A concrete class rather than a seam: it sits behind <see cref="IProcessRunner" />, which tests fake,

@@ -33,7 +33,7 @@ public sealed class JbCacheStateTests
         Cold().Summary.ShouldBe("cold (none on disk)");
         ColdAfterAReset().Summary.ShouldBe("cold after a reset (none on disk)");
         Seeded().Summary.ShouldBe($"seeded from a sibling checkout ({Generation}), and this run re-keys it");
-        PartBuilt().Summary.ShouldBe($"part-built ({Generation}, no warm marker — a run against it was killed)");
+        PartBuilt().Summary.ShouldBe($"part-built ({Generation}, no warm marker — no whole-solution run is on record for it)");
         Warm().Summary.ShouldBe($"warm (14m old marker, {Generation})");
     }
 
@@ -60,8 +60,9 @@ public sealed class JbCacheStateTests
     }
 
     [Theory]
-    // A part-built generation is the remnant of a run that was killed, and how much of the work survived
-    // depends on when it died. Two resumptions of differently killed runs are not comparable.
+    // A part-built generation is one with no marker, usually the remnant of a run that was killed or of a
+    // filtered cleanup, and how much of the work is there depends on where that run stopped. Two resumptions
+    // are not comparable.
     [InlineData("part-built")]
     // The reading failed, so there is nothing to say a figure would be comparable to.
     [InlineData("unreadable")]
@@ -194,13 +195,13 @@ public sealed class JbCacheStateTests
         return new JbCacheState([], null, true, false);
     }
 
-    /// <summary>Returns a just-transplanted generation's state, which is why it carries no marker.</summary>
+    /// <summary>Returns a just-transplanted generation's state, with no marker beside the copy.</summary>
     private static JbCacheState Seeded()
     {
         return new JbCacheState([Generation], null, false, true);
     }
 
-    /// <summary>Returns the remnant of a killed run: a generation on disk that no run ever finished against.</summary>
+    /// <summary>Returns a generation with no warm marker, so no whole-solution run is on record for it.</summary>
     private static JbCacheState PartBuilt()
     {
         return new JbCacheState([Generation], null, false, false);

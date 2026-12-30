@@ -83,7 +83,9 @@ internal sealed class StringArrayCoercerFactory : JsonConverterFactory
         /// </summary>
         /// <remarks>
         ///     Anything else (mixed types, nested arrays, malformed JSON, scalar values) returns
-        ///     <c>false</c> so the caller falls back to single-element coercion.
+        ///     <c>false</c> so the caller falls back to single-element coercion. One input escapes that: an
+        ///     element whose escape encodes an unpaired surrogate parses as a string and then fails to
+        ///     decode with an <see cref="InvalidOperationException" />, which is not caught here.
         /// </remarks>
         private static bool TryParseAsJsonStringArray(string value, out string[] result)
         {

@@ -241,6 +241,34 @@ public sealed class CacheReclaimerTests : IDisposable
     }
 
     [Fact]
+    public async Task SweepAsync_CostRecordThatWillNotClear_KeepsTheMarkerUntilItDoes()
+    {
+        // Every generation deletes and the cost record is all that is left of the path, held open by a
+        // handle that does not share deletion. The marker is how a sweep finds the path, so one cleared here
+        // would leave a record no sweep can find again.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to delete a file another handle holds open.");
+        CacheHomes.GoneCheckoutCache gone = PlantGone();
+        JbCostRecord.Stamp(gone.SolutionPath, _cacheHome, "inspectcode", JbCostBand.Cold, TimeSpan.FromSeconds(300), NullLogger.Instance);
+        string costRecordPath = JbCostRecord.PathFor(gone.SolutionPath, _cacheHome);
+        string markerPath = JbWarmMarker.PathFor(gone.SolutionPath, _cacheHome);
+
+        using (new FileStream(costRecordPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            await _reclaimer.SweepAsync(_cacheHome, Ct);
+        }
+
+        Directory.Exists(gone.Generation).ShouldBeFalse("the first sweep did not delete the generation, so it never tried the sidecars");
+        File.Exists(costRecordPath).ShouldBeTrue("the cost record was not held, so nothing was left to keep the marker for");
+        File.Exists(markerPath).ShouldBeTrue("the marker was cleared over a cost record that stayed");
+
+        // The next session's sweep.
+        await _reclaimer.SweepAsync(_cacheHome, Ct);
+
+        File.Exists(costRecordPath).ShouldBeFalse("the sweep with nothing holding the cost record left it");
+        File.Exists(markerPath).ShouldBeFalse("the sweep that cleared the cost record left the marker");
+    }
+
+    [Fact]
     public async Task SweepAsync_MarkerThatWillNotDelete_IsReportedAsUnfinishedAndClearedByALaterSweep()
     {
         // The marker can be read and rewritten and not deleted, so every generation and the other

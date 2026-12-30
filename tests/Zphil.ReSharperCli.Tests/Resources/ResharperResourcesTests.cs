@@ -62,8 +62,8 @@ public sealed class ResharperResourcesTests
         string text = ResharperResources.ConfigurationGuide();
 
         text.ShouldContain("but cleanup still changes my code"); // inspect-axis suppression that does NOT stop cleanup
-        text.ShouldContain("with no neutral \"leave alone\" value"); // the binary argument-style gotcha with no leave-alone value
-        text.ShouldContain("applies `.editorconfig` from the source tree, with no flag"); // jb auto-honors it from the tree
+        text.ShouldContain("with no neutral \"leave alone\" value"); // the binary argument-style gotcha
+        text.ShouldContain("applies `.editorconfig` from the source tree, with no flag"); // jb honors it by itself
         text.ShouldContain("InspectionSeverities"); // the DotSettings severity key shape
         text.ShouldContain("resharper_cleanup"); // the style axis
         text.ShouldContain(ResharperResources.SetupGuideUri); // the onward cross-link to the setup guide
@@ -88,7 +88,7 @@ public sealed class ResharperResourcesTests
         text.ShouldContain(
             $"Clamped to {(int)JbRunTimeout.Floor.TotalSeconds}…{JbRunTimeout.Ceiling.TotalSeconds.ToString("N0", CultureInfo.InvariantCulture)}");
 
-        text.ShouldContain("Only one `jb` at a time may use a solution's cache"); // why a concurrent call waits rather than forking a cold cache
+        text.ShouldContain("Only one `jb` at a time may use a solution's cache"); // why a concurrent call waits
         text.ShouldContain("25,000"); // the output cap when the client sets no budget
         text.ShouldContain("DETAIL REDUCED"); // the marker an agent sees on an over-budget result
 
@@ -108,7 +108,7 @@ public sealed class ResharperResourcesTests
         text.ShouldContain("CSharpErrors"); // the rule that identifies a stale solution-wide index
         text.ShouldContain("`jb` does not restore them"); // and the cheaper origin, which a reset makes worse
         text.ShouldContain(ResharperTools.ResetCacheToolName); // and the tool that clears it
-        text.ShouldContain("keys a cache generation by the solution's **absolute path**"); // the always-cold case, and the only place the seeding is described
+        text.ShouldContain("keys a cache generation by the solution's **absolute path**"); // why a worktree starts cold
 
         // The reclaim of a deleted checkout's cache: that a missing file is not what proves it gone, the grace
         // derived from its owner so that moving it cannot leave the guide behind, and the startup field that
@@ -131,10 +131,26 @@ public sealed class ResharperResourcesTests
         text.ShouldContain("adds no `--settings`"); // the two JB_SETTINGS_PATH values that are not a Custom layer
         text.ShouldContain("including one `jb` also finds itself"); // a project's own file is not one of the two
 
+        // Where a reset is not honoured: its record is a file, which can fail to be written or looked up.
+        text.ShouldContain("where that record could not be written");
+        text.ShouldContain("`false`, `0`, `no` and `disabled` do the same"); // the switches' other spellings of off
+
         // The log section, which is the only place the level policy is stated for a reader: that raising to
         // Information buys the cache story, and that the frameworks are held down so it is findable.
         text.ShouldContain("held at `Warning`");
         text.ShouldContain(RunIdScope.OutsideARun); // the run column on a line belonging to no run
+        text.ShouldContain("`[timestamp] [level] [session] [pid] [run] [source] message`"); // an entry's columns
+    }
+
+    // What a warm marker's date and path stand for: the run that last stamped it, which need not be the last
+    // run to succeed, because a run through a solution filter can succeed and stamp nothing.
+    [Theory]
+    [InlineData("the run that last stamped its marker did so")] // the run the reclaim's grace is counted from
+    [InlineData("a filtered cleanup can succeed without stamping the marker")]
+    [InlineData("the run that last stamped it recorded its solution path")] // what a left-alone entry names
+    public void SetupGuide_StatesAWarmMarkerByTheRunThatLastStampedIt(string anchor)
+    {
+        ResharperResources.SetupGuide().ShouldContain(anchor);
     }
 
     // The variables that configure the server, hardcoded because the product spells these in several

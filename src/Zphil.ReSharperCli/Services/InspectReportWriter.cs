@@ -4,14 +4,15 @@ using Zphil.ReSharperCli.Execution;
 namespace Zphil.ReSharperCli.Services;
 
 /// <summary>
-///     Writes the report <c>resharper_inspect</c> is asked for: one directory this server owns, one file per
-///     call, and a prune of anything older than <see cref="RetentionPeriod" /> on the way past.
+///     Writes the report <c>resharper_inspect</c> is asked for: one directory under the injected root, one file
+///     per call, and a prune of files named like a report and older than <see cref="RetentionPeriod" /> on the
+///     way past.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A solution-wide run's itemised findings cannot fit a tool response, so the response names this
-///         file instead. The alternative is a raw <c>jb</c> outside the server, which takes no run lock and
-///         forks a cold cache generation.
+///         A solution-wide run's itemised findings cannot fit a tool response, so they go to this file and
+///         <c>InspectReportNote</c> gives the response its path. The alternative is a raw <c>jb</c> outside the
+///         server, which takes no run lock and forks a cold cache generation.
 ///     </para>
 ///     <para>
 ///         <paramref name="rootDirectory" /> is injected rather than read from <see cref="Path.GetTempPath" />
@@ -30,7 +31,11 @@ internal sealed class InspectReportWriter(string rootDirectory, ILogger<InspectR
     /// <summary>The directory, under the injected root, that every report is written into.</summary>
     internal const string ReportsDirectoryName = "resharper-cli-mcp-reports";
 
-    /// <summary>Matches only the files this class writes, so the prune cannot reach anything else.</summary>
+    /// <summary>Matches the name of every file this class writes. The prune selects by it and by age.</summary>
+    /// <remarks>
+    ///     A name is no proof of who wrote a file, so the prune also deletes an expired file of another origin in
+    ///     that directory whose name fits the pattern.
+    /// </remarks>
     private const string ReportSearchPattern = "*-inspect-*.md";
 
     /// <summary><c>rwx------</c>: the report directory is its owner's alone.</summary>
@@ -57,8 +62,9 @@ internal sealed class InspectReportWriter(string rootDirectory, ILogger<InspectR
     /// </summary>
     /// <remarks>
     ///     The name carries a random suffix rather than a timestamp: two calls against one solution in the
-    ///     same second are ordinary, and the response names the exact path, so nothing downstream has to sort
-    ///     them.
+    ///     same second are ordinary, and the outcome carries the exact path, so nothing downstream has to sort
+    ///     them. Nothing checks that the reports directory is a directory of its own: a link at that path is
+    ///     followed, so the mode change, the prune and the write land in the directory it points at.
     /// </remarks>
     public InspectReportOutcome WriteMarkdown(string markdown, string solutionPath)
     {
@@ -77,7 +83,7 @@ internal sealed class InspectReportWriter(string rootDirectory, ILogger<InspectR
             File.WriteAllText(file, markdown);
 
             // Debug, not Information: the level split here is by who is waiting, and this costs milliseconds
-            // against a jb run that cost minutes. The response already names the file.
+            // against a jb run that cost minutes. The outcome already carries the path.
             logger.LogDebug(
                 "Wrote a {CharacterCount}-character inspect report to {ReportPath}", markdown.Length, file);
 
@@ -116,7 +122,7 @@ internal sealed class InspectReportWriter(string rootDirectory, ILogger<InspectR
         File.SetUnixFileMode(directory, OwnerOnly);
     }
 
-    /// <summary>Drops reports past their retention.</summary>
+    /// <summary>Drops the files <see cref="ReportSearchPattern" /> matches that are past their retention.</summary>
     /// <remarks>
     ///     Housekeeping, so it is fenced off twice: each delete is best-effort on its own, because two servers
     ///     can prune one directory at once and a file vanishing between the listing and the delete is ordinary;

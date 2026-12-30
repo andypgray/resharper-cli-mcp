@@ -202,8 +202,8 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void FindRecordedSolutionPaths_CacheHomeThatCannotBeRead_IsEmptyRatherThanThrowing()
     {
-        // A report that cannot attribute is still a correct report, and this runs inside a call that
-        // has already deleted directories.
+        // A report that cannot attribute is still a correct report, and a reset reads this before it
+        // deletes anything, so a throw here would stop the reset.
         JbWarmMarker.FindRecordedSolutionPaths(CacheHomes.UnaddressableCacheHome(_cacheHome), NullLogger.Instance).ShouldBeEmpty();
     }
 
@@ -218,7 +218,7 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void TryReadMarker_MarkerThatIsNotThere_NamesNoGenerationRatherThanThrowing()
     {
-        // Nothing has ever warmed this generation, which is an answer and not a fault.
+        // No run is on record as having warmed this generation, which is an answer and not a fault.
         JbWarmMarker.TryReadMarker(JbWarmMarker.PathFor(SolutionPath, _cacheHome), _cacheHome, NullLogger.Instance).GenerationName.ShouldBeNull();
     }
 
@@ -259,8 +259,8 @@ public sealed class JbWarmMarkerTests : IDisposable
     [Fact]
     public void Exists_NoMarker_IsFalse()
     {
-        // No run against this generation has ever succeeded, which is what lets a transplant treat
-        // whatever is on disk as the leftovers of one that never finished.
+        // No whole-solution run against this generation is on record, which is what lets a transplant
+        // treat whatever is on disk as leftovers.
         JbWarmMarker.Exists(SolutionPath, _cacheHome, NullLogger.Instance).ShouldBeFalse();
     }
 
@@ -339,8 +339,8 @@ public sealed class JbWarmMarkerTests : IDisposable
     {
         string invalid = CacheHomes.UnaddressableCacheHome(_cacheHome);
 
-        // Every entry point, including the one a cache reset calls once it has already deleted
-        // directories, where throwing would fail a call whose work is done.
+        // A stamp follows a jb run that has succeeded, and a reset clears the marker once more after its
+        // deletes, so a throw from either would fail a call whose work is done.
         Should.NotThrow(() => JbWarmMarker.Stamp(SolutionPath, invalid, NullLogger.Instance));
         JbWarmMarker.IsFreshWithin(SolutionPath, invalid, OneHour, NullLogger.Instance).ShouldBeFalse();
         Should.NotThrow(() => JbWarmMarker.Clear(SolutionPath, invalid, NullLogger.Instance));

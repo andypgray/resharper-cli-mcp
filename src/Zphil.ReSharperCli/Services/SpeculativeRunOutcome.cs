@@ -25,7 +25,10 @@ internal enum SpeculativeRunOutcome
     /// </summary>
     NotStarted,
 
-    /// <summary><c>jb</c> exited zero; the cache generation is warm and the warm marker is stamped.</summary>
+    /// <summary>
+    ///     <c>jb</c> exited zero and left the cache generation warm. The run then stamps the warm marker, and a
+    ///     stamp that fails still ends here, so this outcome does not prove that the marker was written.
+    /// </summary>
     Completed,
 
     /// <summary>
@@ -35,9 +38,11 @@ internal enum SpeculativeRunOutcome
     Failed,
 
     /// <summary>
-    ///     The run spent the whole run cap and had its process tree killed. Real work with no clean exit: no
-    ///     warm marker is stamped, so nothing afterwards treats the generation as warm, but it is
-    ///     substantially further along than it was.
+    ///     The run spent the whole run cap and had its process tree killed. The run stamps no warm marker and
+    ///     removes none: a cache that had no marker has none afterwards, and one that had a marker is still
+    ///     read by it, so a marker that outlived the generations it was stamped for stands beside what the
+    ///     killed run left. On a cold solution that is usually a generation substantially further along than
+    ///     it was.
     /// </summary>
     Capped,
 

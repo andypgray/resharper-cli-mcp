@@ -15,13 +15,16 @@ internal enum WarmUpOutcome
     /// <summary>Turned off by the environment.</summary>
     Disabled,
 
-    /// <summary>Nothing to warm: no <c>jb</c>, or no solution a call with no <c>solutionPath</c> would find.</summary>
+    /// <summary>
+    ///     Nothing to warm: no <c>jb</c>, no solution a call with no <c>solutionPath</c> would find, or no cache
+    ///     home to warm it in.
+    /// </summary>
     NoTarget,
 
     /// <summary>
-    ///     A run against this cache generation succeeded recently enough that warming it again would buy
-    ///     nothing. A recent run by another <c>jb</c> build is not enough, because <c>jb</c> rebuilds a cache
-    ///     another build wrote.
+    ///     The warm marker is recent enough for the pass to skip the solution: a run that succeeded that
+    ///     recently is taken to have left a warm-up nothing to add. A marker another <c>jb</c> build stamped
+    ///     is not enough, because <c>jb</c> rebuilds a cache another build wrote.
     /// </summary>
     AlreadyWarm,
 

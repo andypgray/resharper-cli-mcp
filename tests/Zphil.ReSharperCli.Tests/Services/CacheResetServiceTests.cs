@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -306,6 +307,131 @@ public sealed class CacheResetServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_CancelledBetweenDeleteAttempts_LeavesTheSurvivingGenerationNamedByNoMarker()
+    {
+        // A cancellation in the delay between delete attempts ends the call with a generation partly
+        // removed. A marker still naming it would offer the remains to the next checkout as a seeding donor,
+        // and a marker left nameless would still stop the next session's pre-warm.
+        string ours = CacheHomes.PlantWarmDonor(_cacheHome, _config.SolutionPath);
+        string fork = CacheHomes.PlantFork(_cacheHome, ours);
+        using IDisposable heldOurs = CacheHomes.BlockDeletionOf(ours);
+        using IDisposable heldFork = CacheHomes.BlockDeletionOf(fork);
+        string[] sentinels = [PlantSentinel(ours), PlantSentinel(fork)];
+        string markerPath = JbWarmMarker.PathFor(_config.SolutionPath, _cacheHome);
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        Task<CacheResetOutcome> reset = _service.RunAsync(_config, cancelling.Token);
+        await ShouldStartDeletingAsync(sentinels);
+        await cancelling.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => reset);
+
+        Directory.Exists(ours).ShouldBeTrue();
+        File.Exists(markerPath).ShouldBeFalse();
+        JbColdTombstone.Exists(_config.SolutionPath, _cacheHome, NullLogger.Instance).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_MarkerHeldOpenWithoutSharingDelete_HasItsGenerationNameWithdrawn()
+    {
+        // A reader holding the marker open stops it being deleted and still lets it be rewritten, so
+        // its generation name is withdrawn rather than left to offer a partly deleted generation as a donor.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to delete a file another handle opened without sharing deletion.");
+        string ours = CacheHomes.PlantWarmDonor(_cacheHome, _config.SolutionPath);
+        using IDisposable heldOurs = CacheHomes.BlockDeletionOf(ours);
+        string markerPath = JbWarmMarker.PathFor(_config.SolutionPath, _cacheHome);
+
+        CacheResetOutcome outcome;
+        using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            outcome = await _service.RunAsync(_config, Ct);
+        }
+
+        outcome.Failures.ShouldHaveSingleItem().Name.ShouldBe(Path.GetFileName(ours));
+        File.Exists(markerPath).ShouldBeTrue();
+        JbWarmMarker.TryReadMarker(markerPath, _cacheHome, NullLogger.Instance).GenerationName.ShouldBeNull();
+        Directory.Exists(ours).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_MarkerReleasedWhileTheDeletesRun_IsClearedOnceTheyEnd()
+    {
+        // A nameless marker still reads as a recent run and stops the next session's pre-warm, so a
+        // marker its holder lets go of during the deletes is deleted after them.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to delete a file another handle opened without sharing deletion.");
+        string ours = CacheHomes.PlantWarmDonor(_cacheHome, _config.SolutionPath);
+        string fork = CacheHomes.PlantFork(_cacheHome, ours);
+        using IDisposable heldOurs = CacheHomes.BlockDeletionOf(ours);
+        using IDisposable heldFork = CacheHomes.BlockDeletionOf(fork);
+        string[] sentinels = [PlantSentinel(ours), PlantSentinel(fork)];
+        string markerPath = JbWarmMarker.PathFor(_config.SolutionPath, _cacheHome);
+        FileStream markerHolder = new(markerPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+        Task<CacheResetOutcome> reset;
+        try
+        {
+            reset = _service.RunAsync(_config, Ct);
+            await ShouldStartDeletingAsync(sentinels);
+        }
+        finally
+        {
+            await markerHolder.DisposeAsync();
+        }
+
+        await reset;
+
+        File.Exists(markerPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_MarkerThatCanBeNeitherDeletedNorRewritten_LeavesEveryGenerationWhole()
+    {
+        // With the marker still naming the generation, a delete that stopped part way would leave the
+        // remains on offer as a donor, so no delete starts and the report says why.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to delete a file another handle opened without sharing deletion.");
+        string ours = CacheHomes.PlantWarmDonor(_cacheHome, _config.SolutionPath);
+        string markerPath = JbWarmMarker.PathFor(_config.SolutionPath, _cacheHome);
+
+        CacheResetOutcome outcome;
+        using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            outcome = await _service.RunAsync(_config, Ct);
+        }
+
+        outcome.Dropped.ShouldBeEmpty();
+        CacheResetFailure failure = outcome.Failures.ShouldHaveSingleItem();
+        failure.Name.ShouldBe(Path.GetFileName(ours));
+        failure.Reason.ShouldBe("its warm marker could be neither deleted nor rewritten, so the generation was left whole");
+        File.ReadAllText(Path.Combine(ours, "Db", "CURRENT")).ShouldBe("cache");
+        JbWarmMarker.TryReadMarker(markerPath, _cacheHome, NullLogger.Instance).GenerationName.ShouldBe(Path.GetFileName(ours));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReadOnlyMarkerNobodyHoldsOpen_LeavesTheGenerationWholeWithoutBlamingAnotherProcess()
+    {
+        // A marker can refuse both the delete and the rewrite with no other process involved, so the
+        // reason names what failed and no cause it cannot know.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to delete a read-only file.");
+        string ours = CacheHomes.PlantWarmDonor(_cacheHome, _config.SolutionPath);
+        string markerPath = JbWarmMarker.PathFor(_config.SolutionPath, _cacheHome);
+
+        CacheResetOutcome outcome;
+        try
+        {
+            File.SetAttributes(markerPath, FileAttributes.ReadOnly);
+
+            outcome = await _service.RunAsync(_config, Ct);
+        }
+        finally
+        {
+            File.SetAttributes(markerPath, FileAttributes.Normal);
+        }
+
+        Directory.Exists(ours).ShouldBeTrue();
+        CacheResetFailure failure = outcome.Failures.ShouldHaveSingleItem();
+        failure.Reason.ShouldBe("its warm marker could be neither deleted nor rewritten, so the generation was left whole");
+    }
+
+    [Fact]
     public async Task RunAsync_AJbRunHoldsTheCacheGeneration_WaitsAndThenRefusesWithoutDeleting()
     {
         // The whole reason this is a server-side tool rather than advice to delete a glob. The
@@ -317,7 +443,7 @@ public sealed class CacheResetServiceTests : IDisposable
         var exception = await Should.ThrowAsync<UserErrorException>(() => service.RunAsync(_config, Ct));
 
         // It queued on the run rather than deleting the cache underneath it, and gave up intact.
-        exception.Message.ShouldContain("Another jb run already holds the ReSharper cache");
+        exception.Message.ShouldStartWith($"Gave up waiting for the ReSharper cache for \"{_config.SolutionPath}\"");
         Directory.Exists(ours).ShouldBeTrue();
     }
 
@@ -428,6 +554,25 @@ public sealed class CacheResetServiceTests : IDisposable
         reported.Property("LeftAloneCount").ShouldBe(1);
         reported.Property("FailureCount").ShouldBe(0);
         reported.Property("SolutionFileExists").ShouldBe(true);
+        reported.Property("Consequence").ShouldBe("the next run against it is cold on purpose");
+    }
+
+    [Fact]
+    public async Task RunAsync_GenerationThatWillNotDelete_LogsNoColdNextRun()
+    {
+        // A generation left on disk is one jb may reopen, so a line promising a cold run would send a
+        // reader of the log looking for a rebuild that need not have happened.
+        CapturingLoggerProvider logs = new();
+        string ours = CacheHomes.PlantGenerationFor(_cacheHome, _config.SolutionPath);
+        using IDisposable held = CacheHomes.BlockDeletionOf(ours);
+        CacheResetService service = JbRunners.StandaloneReset(TimeSpan.FromSeconds(1), Logs.Capturing(logs));
+
+        await service.RunAsync(_config, Ct);
+
+        LogEntry reported = logs.ShouldHaveSingleLineWith("Dropped");
+        reported.Property("FailureCount").ShouldBe(1);
+        reported.Property("Consequence")
+            .ShouldBe("a generation that could not be deleted may still be on disk, so the next run against it may reopen that one");
     }
 
     [Fact]
@@ -449,9 +594,98 @@ public sealed class CacheResetServiceTests : IDisposable
             .ShouldBe("the solution file does not exist, so this reclaimed the cache of a removed checkout");
     }
 
+    [Theory]
+    // The only generation will not go, so nothing was reclaimed.
+    [InlineData(false)]
+    // The fork went and the primary generation did not, so part of it was.
+    [InlineData(true)]
+    public async Task RunAsync_RemovedCheckoutsGenerationWillNotDelete_LogsThatItMayStillBeOnDisk(bool withAForkThatGoes)
+    {
+        // A line saying the cache was reclaimed would tell a reader hunting for disk space that it is back.
+        CapturingLoggerProvider logs = new();
+        ResolvedConfig removed = RemovedCheckout();
+        string theirs = CacheHomes.PlantGenerationFor(_cacheHome, removed.SolutionPath);
+        if (withAForkThatGoes) CacheHomes.PlantFork(_cacheHome, theirs);
+        using IDisposable held = CacheHomes.BlockDeletionOf(theirs);
+        CacheResetService service = JbRunners.StandaloneReset(TimeSpan.FromSeconds(1), Logs.Capturing(logs));
+
+        await service.RunAsync(removed, Ct);
+
+        LogEntry reported = logs.ShouldHaveSingleLineWith("Dropped");
+        reported.Property("DroppedCount").ShouldBe(withAForkThatGoes ? 1 : 0);
+        reported.Property("FailureCount").ShouldBe(1);
+        reported.Property("Consequence")
+            .ShouldBe("the solution file does not exist, and a generation that could not be deleted may still be on disk");
+    }
+
+    [Theory]
+    [InlineData(true, "a generation that could not be deleted may still be on disk, so the next run against it may reopen that one")]
+    [InlineData(false, "the solution file does not exist, and a generation that could not be deleted may still be on disk")]
+    public async Task RunAsync_GenerationGoneBeforeItsDelete_LogsAFailureWithoutSayingItIsOnDisk(
+        bool solutionFileExists,
+        string expected)
+    {
+        // Something else takes the directory away once the reset has listed it. Every attempt then fails for want
+        // of a directory, so a failed delete does not show that there is anything left.
+        CapturingLoggerProvider logs = new();
+        ResolvedConfig config = solutionFileExists ? _config : RemovedCheckout();
+        string generation = CacheHomes.PlantGenerationFor(_cacheHome, config.SolutionPath);
+        string elsewhere = Path.Combine(_environment.CreateTempDirectory(), "gone");
+
+        // The reset clears the cost record between listing the generations and deleting the first. A directory in
+        // the record's place makes that log a line, and the move runs inside the call that logs it.
+        Directory.CreateDirectory(JbCostRecord.PathFor(config.SolutionPath, _cacheHome));
+        using ILoggerFactory loggers = LoggerFactory.Create(builder =>
+        {
+            builder.CaptureInto(logs);
+            builder.AddProvider(new LineTrigger("Could not clear the recorded jb run costs", () => Directory.Move(generation, elsewhere)));
+        });
+        CacheResetService service = JbRunners.StandaloneReset(TimeSpan.FromSeconds(1), loggers);
+
+        CacheResetOutcome outcome = await service.RunAsync(config, Ct);
+
+        string directoryMissing = Should.Throw<DirectoryNotFoundException>(() => Directory.Delete(generation, true)).Message;
+        outcome.Failures.ShouldBe([new CacheResetFailure(Path.GetFileName(generation), directoryMissing)]);
+        logs.ShouldHaveSingleLineWith("Dropped").Property("Consequence").ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task RunAsync_RemovedCheckoutWithNothingCached_LogsThatThereWasNothingToReclaim()
+    {
+        // A path guessed at, or one already reclaimed.
+        CapturingLoggerProvider logs = new();
+        CacheResetService service = JbRunners.StandaloneReset(TimeSpan.FromSeconds(1), Logs.Capturing(logs));
+
+        await service.RunAsync(RemovedCheckout(), Ct);
+
+        logs.ShouldHaveSingleLineWith("Dropped").Property("Consequence")
+            .ShouldBe("the solution file does not exist, and no generation of its own was there to reclaim");
+    }
+
     private static IReadOnlyList<string> Names(IEnumerable<LeftAloneGeneration> generations)
     {
         return generations.Select(generation => generation.Name).ToList();
+    }
+
+    /// <summary>
+    ///     Plants a file beside the generation's <c>Db</c> directory rather than inside it, so a recursive delete
+    ///     removes the file on its first attempt even when <see cref="CacheHomes.BlockDeletionOf" /> keeps the rest
+    ///     of the generation in place.
+    /// </summary>
+    private static string PlantSentinel(string generation)
+    {
+        string sentinel = Path.Combine(generation, "sentinel");
+        File.WriteAllText(sentinel, string.Empty);
+        return sentinel;
+    }
+
+    /// <summary>Waits until the reset has made its first delete attempt, seen as a sentinel removed.</summary>
+    private static async Task ShouldStartDeletingAsync(IReadOnlyList<string> sentinels)
+    {
+        var waited = Stopwatch.StartNew();
+        while (sentinels.All(File.Exists) && waited.Elapsed < Generous) await Task.Delay(TimeSpan.FromMilliseconds(5), Ct);
+
+        sentinels.All(File.Exists).ShouldBeFalse("the reset made no delete attempt within the patience");
     }
 
     /// <summary>
@@ -470,19 +704,13 @@ public sealed class CacheResetServiceTests : IDisposable
     ///     Records each progress line with whether the reset had started deleting <c>generation</c> by then,
     ///     which a beat count can only approximate: a loaded machine stretches the acquire over several beats.
     /// </summary>
-    /// <remarks>
-    ///     The sentinel sits beside the generation's <c>Db</c> directory rather than inside it, so a recursive
-    ///     delete removes it on its first attempt even when <see cref="CacheHomes.BlockDeletionOf" /> keeps the
-    ///     rest of the generation in place.
-    /// </remarks>
     private sealed class GenerationProbe : RecordingSink<Beat>
     {
         private readonly string _sentinel;
 
         public GenerationProbe(string generation) : base(Generous)
         {
-            _sentinel = Path.Combine(generation, "sentinel");
-            File.WriteAllText(_sentinel, string.Empty);
+            _sentinel = PlantSentinel(generation);
         }
 
         public void Record(string line)

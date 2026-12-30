@@ -56,6 +56,7 @@ internal static class ParentDeathSignal
     ///     <see cref="Win32Exception" />. Wrapped, a candidate that is not installed would instead exit non-zero
     ///     with <c>setpriv: failed to execute jb: No such file or directory</c>, and a probe that sees a non-zero
     ///     exit reads it as a <c>jb</c> that started, so the error would tell the user <c>jb</c> is installed.
+    ///     A target removed between the caller's resolution and the exec still fails that way.
     /// </remarks>
     internal static SpawnCommand Wrap(
         string setprivPath,
@@ -88,6 +89,9 @@ internal static class ParentDeathSignal
     ///     The probe execs <c>setpriv</c> through itself, so it needs nothing on the machine that <c>setpriv</c>
     ///     being there has not already proved, and it exercises the argument shape a real spawn will use rather
     ///     than a version number standing in for it.
+    ///     Standard input is not redirected, so the probe inherits the server's own, which carries the client's
+    ///     requests: the <c>setpriv</c> of util-linux reads none of it to print a version, and another program
+    ///     under that name could.
     /// </remarks>
     [SupportedOSPlatform("linux")]
     private static bool Accepts(string setprivPath)

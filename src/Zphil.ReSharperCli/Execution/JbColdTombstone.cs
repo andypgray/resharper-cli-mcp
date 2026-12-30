@@ -8,15 +8,17 @@ namespace Zphil.ReSharperCli.Execution;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Written by a cache reset and cleared by the first run that succeeds afterwards, or by the reclaim
-///         of a checkout that no longer exists (<see cref="Clear" />). Without it, seeding a cold generation
-///         by copying a warm sibling's would undo a reset silently and at once, handing back the index the
-///         user asked to be rid of. An absent cache and an emptied one look identical on disk, so
-///         the intention has to be recorded, and it has to outlive the process that recorded it.
+///         Written by a cache reset and cleared by the first whole-solution run that succeeds afterwards, or by
+///         the reclaim of a checkout that no longer exists (<see cref="Clear" />). Without it, seeding a cold
+///         generation by copying a warm sibling's would undo a reset silently and at once, handing back the
+///         index the user asked to be rid of. An absent cache and an emptied one look identical on disk, so the
+///         intention has to be recorded, and it has to outlive the process that recorded it.
 ///     </para>
 ///     <para>
-///         It fails towards rebuilding rather than seeding, because refusing to seed a cache is free and
-///         undoing a reset is not.
+///         A lookup whose path cannot be derived is read towards rebuilding rather than seeding, because
+///         refusing to seed a cache is free and undoing a reset is not. Two failures go the other way and
+///         let a seed follow a reset: a tombstone that could not be written (<see cref="Write" />), and one
+///         that is there and cannot be looked up (<see cref="Exists" />).
 ///     </para>
 /// </remarks>
 internal static class JbColdTombstone
@@ -55,9 +57,12 @@ internal static class JbColdTombstone
     ///     Determines whether the last thing to happen to this solution's cache was a reset.
     /// </summary>
     /// <remarks>
-    ///     Anything that goes wrong answers <see langword="true" />: the caller's only use for a
-    ///     <see langword="false" /> is to start copying, and it must not do that on a question this could not
-    ///     answer.
+    ///     A key that cannot be derived, from an unusable cache home, answers <see langword="true" />: a
+    ///     <see langword="false" /> permits seeding, which must not start on a question this could not ask.
+    ///     <see cref="File.Exists(string)" /> does not throw, so the catch covers nothing else, and a tombstone
+    ///     that is present but cannot be looked up answers <see langword="false" />. Nothing here guards that
+    ///     case: a lookup that fails for this one file while a donor's marker beside it still reads lets a
+    ///     seed follow a reset.
     /// </remarks>
     internal static bool Exists(string solutionPath, string cacheHome, ILogger logger)
     {
@@ -77,8 +82,8 @@ internal static class JbColdTombstone
     ///     cold.
     /// </summary>
     /// <remarks>
-    ///     A <c>jb</c> run that succeeds after the reset rebuilt the cache as this solution's own, so there is
-    ///     nothing left to protect. A reset reclaiming the cache of a checkout that no longer exists has no
+    ///     A whole-solution run that succeeds after the reset rebuilt the cache as this solution's own, so there
+    ///     is nothing left to protect. A reset reclaiming the cache of a checkout that no longer exists has no
     ///     next run to keep cold, and a tombstone left there would deny the seeding to whatever is created at
     ///     that path later. Failing to clear costs a later optimisation and nothing else, the safe direction, so
     ///     it is logged no louder than <c>Debug</c>.

@@ -5,7 +5,10 @@ using Zphil.ReSharperCli.Formatting;
 
 namespace Zphil.ReSharperCli.Services;
 
-/// <summary>Represents a generation that could not be deleted, and what the filesystem said about it.</summary>
+/// <summary>
+///     Represents a generation that could not be deleted, and why: what the filesystem said, or that its marker
+///     could not be withdrawn.
+/// </summary>
 internal sealed record CacheResetFailure(string Name, string Reason);
 
 /// <summary>
@@ -18,20 +21,24 @@ internal sealed record CacheResetFailure(string Name, string Reason);
 internal enum LeftAloneAttribution
 {
     /// <summary>
-    ///     No successful run through this server ever stamped a marker naming it — a run killed at the cap,
-    ///     or a <c>jb</c> started outside this server's queue. Nothing here knows whose it is.
+    ///     No marker that could be read names it. Either none does: none was ever stamped naming it
+    ///     (<see cref="JbWarmMarker" /> gives the ways a run leaves none), the one that did was stamped again
+    ///     naming another generation of its solution, or it was deleted or had the name withdrawn, by a run
+    ///     through a solution filter that did not keep the cache warm or by a reset or a reclaim that stopped
+    ///     part way. Or one may, and the markers could not be listed or that one could not be read. Nothing here
+    ///     knows whose it is.
     /// </summary>
     NoRunOnRecord,
 
     /// <summary>
-    ///     A marker names the generation but records no solution path: written by a build of this server that
-    ///     does not record one, or under naming drift. The next clean run against it fixes that on its own.
+    ///     A marker names the generation but records no solution path, as one written by an earlier build of this
+    ///     server does. The next run that stamps the generation's name records one.
     /// </summary>
     PathNotRecorded,
 
     /// <summary>
-    ///     The marker records the solution path its last successful run was against, and a file is still
-    ///     there: someone's working checkout.
+    ///     The marker records the solution path of the run that last stamped it, and a file is still there:
+    ///     someone's working checkout.
     /// </summary>
     CheckoutPresent,
 
@@ -48,7 +55,7 @@ internal enum LeftAloneAttribution
 /// <remarks>
 ///     Left alone means the hash in its name is another solution path's, and the hash is one-way, so the
 ///     recorded path is the whole of what turns a directory the caller can see into one they can act on.
-///     <paramref name="LastWarmedFor" /> is that path, as its last successful run recorded it, and is
+///     <paramref name="LastWarmedFor" /> is that path, as the warm marker's last stamp recorded it, and is
 ///     <see langword="null" /> unless <paramref name="Attribution" /> is
 ///     <see cref="LeftAloneAttribution.CheckoutPresent" /> or <see cref="LeftAloneAttribution.CheckoutGone" />.
 /// </remarks>
@@ -97,10 +104,13 @@ internal sealed record CacheResetOutcome(
 ///     <para>
 ///         A failed delete is retried briefly and then reported rather than thrown, and may leave a
 ///         generation partly deleted: a directory <c>jb</c> rebuilds is a better outcome than a call that fails
-///         after deleting most of one, and the tool is idempotent, so re-running finishes the job. The report
-///         can give only what the filesystem said. The holder may be a <c>jb</c> in another session, or one this
-///         server has just killed and not finished reaping, since this call cancels a speculative run rather
-///         than waiting it out.
+///         after deleting most of one, and the tool is idempotent, so re-running finishes the job. The warm
+///         marker stops naming the generations before the first delete, so one left partly deleted, by a failure
+///         or by a cancellation between attempts, is offered to no checkout as a seeding donor; where the marker
+///         can be neither deleted nor rewritten, no delete starts and the report says so. The report gives what
+///         the filesystem said, or that the marker could not be withdrawn. The holder may be a <c>jb</c> in
+///         another session, or one this server has just killed and not finished reaping, since this call cancels
+///         a speculative run rather than waiting it out.
 ///     </para>
 ///     <para>
 ///         <paramref name="heartbeatInterval" /> sets how often a queued reset reports itself, defaulting to
@@ -120,6 +130,10 @@ internal sealed class CacheResetService(
     ///     <c>inspectcode</c> would be looking for a run that does not exist.
     /// </remarks>
     private const string ProgressLabel = "cache reset";
+
+    /// <summary>What a report says of a generation left whole because its marker could not be withdrawn.</summary>
+    private const string MarkerNotWithdrawn =
+        "its warm marker could be neither deleted nor rewritten, so the generation was left whole";
 
     /// <summary>
     ///     Deletes the solution's own cache generations under the run lock, and reports what it dropped, left
@@ -161,24 +175,15 @@ internal sealed class CacheResetService(
 
         // One stat, taken here rather than carried in on the config: this is the only decision that turns on
         // it, and asking the filesystem directly keeps the config free of a field only this call reads.
+        // A failed stat is read as a removed checkout, so a solution file the filesystem cannot reach (an
+        // unmounted volume, a directory this process may not enter) has its generations dropped as a reclaim
+        // and its tombstone cleared, and the next run against it can be seeded.
         bool solutionFileExists = File.Exists(config.SolutionPath);
 
-        List<string> dropped = [];
-        List<CacheResetFailure> failures = [];
-        foreach (JbCacheGeneration generation in generations.Owned)
-        {
-            CacheResetFailure? failure = await CacheGenerationDeleter.TryDeleteAsync(generation, cancellationToken);
-
-            if (failure is null)
-                dropped.Add(generation.Name);
-            else
-                failures.Add(failure);
-        }
-
-        // The marker claims a jb run against this generation succeeded recently, which stops the next session
-        // pre-warming and offers the generation as a donor. After a reset that claim is false however the
-        // deletes went, and a redundant pre-warm is the marker's one safe failure direction.
-        JbWarmMarker.Clear(config.SolutionPath, config.CacheHome, logger);
+        // Every record that calls these generations warm is settled before the first delete. A call cancelled
+        // between two attempts at one can leave it partly removed, and a marker still naming it would offer the
+        // remains to another checkout as a donor.
+        bool markerRetired = JbWarmMarker.TryRetire(config.SolutionPath, config.CacheHome, logger);
 
         JbCostRecord.Clear(config.SolutionPath, config.CacheHome, logger);
 
@@ -191,6 +196,25 @@ internal sealed class CacheResetService(
             JbColdTombstone.Write(config.SolutionPath, config.CacheHome, logger);
         else
             JbColdTombstone.Clear(config.SolutionPath, config.CacheHome, logger);
+
+        List<string> dropped = [];
+        List<CacheResetFailure> failures = [];
+        foreach (JbCacheGeneration generation in generations.Owned)
+        {
+            CacheResetFailure? failure = markerRetired
+                ? await CacheGenerationDeleter.TryDeleteAsync(generation, cancellationToken)
+                : new CacheResetFailure(generation.Name, MarkerNotWithdrawn);
+
+            if (failure is null)
+                dropped.Add(generation.Name);
+            else
+                failures.Add(failure);
+        }
+
+        // Once more, for a marker something held open through the first attempt and has let go of since: a
+        // nameless one still reads as a recent run, and a redundant pre-warm is the marker's one safe failure
+        // direction. Not where the deletes were withheld, since the generations it names are whole.
+        if (markerRetired) JbWarmMarker.TryRetire(config.SolutionPath, config.CacheHome, logger);
 
         // The one tool that spawns no jb, so without this line it leaves no trace: a reset is the reason the
         // next call is slow, and read from the log afterwards that call would look cold for no reason.
@@ -205,11 +229,33 @@ internal sealed class CacheResetService(
             dropped,
             leftAlone.Count,
             failures.Count,
-            solutionFileExists
-                ? "the next run against it is cold on purpose"
-                : "the solution file does not exist, so this reclaimed the cache of a removed checkout");
+            Consequence(solutionFileExists, dropped.Count, failures.Count));
 
         return new CacheResetOutcome(config.SolutionPath, config.CacheHome, dropped, leftAlone, failures, solutionFileExists);
+    }
+
+    /// <summary>
+    ///     Words what the reset means for the next run against this path, or, where no solution file is there
+    ///     to run against, what became of the cache.
+    /// </summary>
+    /// <remarks>
+    ///     A failure does not show that the generation is still there: a delete also fails when something else
+    ///     has taken the directory away between two attempts.
+    /// </remarks>
+    private static string Consequence(bool solutionFileExists, int droppedCount, int failureCount)
+    {
+        if (!solutionFileExists)
+        {
+            if (failureCount > 0) return "the solution file does not exist, and a generation that could not be deleted may still be on disk";
+
+            return droppedCount > 0
+                ? "the solution file does not exist, so this reclaimed the cache of a removed checkout"
+                : "the solution file does not exist, and no generation of its own was there to reclaim";
+        }
+
+        return failureCount > 0
+            ? "a generation that could not be deleted may still be on disk, so the next run against it may reopen that one"
+            : "the next run against it is cold on purpose";
     }
 
     /// <summary>
@@ -218,8 +264,8 @@ internal sealed class CacheResetService(
     /// </summary>
     /// <remarks>
     ///     Absent from <paramref name="recordedPaths" /> and present with a null are different answers: the first
-    ///     is a generation no successful run ever stamped, the second a marker from a build that recorded no
-    ///     path.
+    ///     is a generation named by no marker that could be read, the second a marker from a build that recorded
+    ///     no path.
     /// </remarks>
     private static LeftAloneGeneration Attribute(
         JbCacheGeneration generation,
@@ -266,8 +312,9 @@ internal sealed class CacheResetService(
     ///     enumeration failures into a reportable error.
     /// </summary>
     /// <remarks>
-    ///     A cache home this server cannot read is not "nothing to drop": answering a delete request with a
-    ///     clean report would misstate what happened.
+    ///     A cache home this server fails to enumerate is not "nothing to drop": answering a delete request with a
+    ///     clean report would misstate what happened. A path that does not read as a directory at all does get
+    ///     that answer (<see cref="JbCacheGenerations.Find" /> names the cases).
     /// </remarks>
     private static JbSolutionGenerations Find(string cacheHome, string solutionPath)
     {

@@ -21,6 +21,10 @@ public sealed class CacheResetFormatterTests
         "The solution file does not exist, so nothing rebuilds this cache. A checkout created at that path "
         + "later starts like any other new one, seeded from a sibling checkout where one is warm.";
 
+    private const string NotFullyReset =
+        "A generation that was not dropped may still be on disk, so the next inspect or cleanup may reopen it rather "
+        + "than rebuild the cache from cold.";
+
     private const string LeftOneAlone =
         "Left 1 generation(s) alone, whose names hash to a different solution path — another checkout or copy "
         + "of a solution with this file name:";
@@ -105,8 +109,8 @@ public sealed class CacheResetFormatterTests
     [Fact]
     public void Format_AReasonSpanningLines_FlattensItOntoItsOneListItem()
     {
-        // The reason is whatever the filesystem said, carried raw in the outcome; some of its
-        // messages span lines, and a failure's list item must not spill into the report as body text.
+        // A filesystem reason is carried raw in the outcome; some of those messages span lines, and a
+        // failure's list item must not spill into the report as body text.
         CacheResetOutcome outcome = new(
             SolutionPath, CacheHome, [], [], [new CacheResetFailure("_App.123.00", "The process\r\ncannot access the file.")]);
 
@@ -130,7 +134,47 @@ public sealed class CacheResetFormatterTests
             + "  - _App.123.01: Access to the path is denied.\n"
             + "A generation that will not delete is usually one another jb still has open. Retry once it has "
             + "finished; this tool is safe to run again.\n"
-            + "The next inspect or cleanup against this solution rebuilds the cache from cold, which can take minutes.");
+            + NotFullyReset);
+    }
+
+    [Fact]
+    public void Format_ForkDroppedAndPrimaryLeft_PromisesNoColdRebuild()
+    {
+        // The split that leaves jb the index the caller meant to discard: the fork went, and the primary
+        // generation is still there to reopen.
+        CacheResetOutcome outcome = new(
+            SolutionPath, CacheHome, ["_App.123.01"], [], [new CacheResetFailure("_App.123.00", "Access to the path is denied.")]);
+
+        string result = CacheResetFormatter.Format(outcome);
+
+        result.ShouldBe(
+            $"Dropped 1 ReSharper cache generation(s) for \"{SolutionPath}\" under \"{CacheHome}\":\n"
+            + "  - _App.123.01\n"
+            + "Could not drop 1 generation(s):\n"
+            + "  - _App.123.00: Access to the path is denied.\n"
+            + "A generation that will not delete is usually one another jb still has open. Retry once it has "
+            + "finished; this tool is safe to run again.\n"
+            + NotFullyReset);
+    }
+
+    [Fact]
+    public void Format_PartialSuccessForARemovedCheckout_SaysNothingRebuildsThem()
+    {
+        // No checkout is at that path to run against, so a sentence about what the next call reopens would
+        // be about a call nobody can make.
+        CacheResetOutcome outcome = new(
+            SolutionPath, CacheHome, ["_App.123.00"], [], [new CacheResetFailure("_App.123.01", "Access to the path is denied.")], false);
+
+        string result = CacheResetFormatter.Format(outcome);
+
+        result.ShouldBe(
+            $"Dropped 1 ReSharper cache generation(s) for \"{SolutionPath}\" under \"{CacheHome}\":\n"
+            + "  - _App.123.00\n"
+            + "Could not drop 1 generation(s):\n"
+            + "  - _App.123.01: Access to the path is denied.\n"
+            + "A generation that will not delete is usually one another jb still has open. Retry once it has "
+            + "finished; this tool is safe to run again.\n"
+            + NothingRebuildsThis);
     }
 
     [Fact]

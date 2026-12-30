@@ -50,8 +50,9 @@ internal sealed class CacheWarmer(
     internal const string EnableVariable = "RESHARPER_MCP_PREWARM";
 
     /// <summary>
-    ///     How recently a <c>jb</c> run must have succeeded against a cache generation for a pre-warm to skip
-    ///     it, provided that run was by the build this pass would start (<see cref="WarmedRecentlyByThisBuild" />).
+    ///     How recent the warm marker's write time (<see cref="JbWarmMarker.Age" />) must be for a pre-warm to
+    ///     skip the solution, provided the marker is not another <c>jb</c> build's
+    ///     (<see cref="WarmedRecentlyByThisBuild" />).
     /// </summary>
     /// <remarks>
     ///     Errs long on purpose: a skipped pre-warm costs nothing a session without one would not pay, while a
@@ -383,8 +384,8 @@ internal sealed class CacheWarmer(
     }
 
     /// <summary>
-    ///     Determines whether a run against this cache generation succeeded within
-    ///     <see cref="RecentlyWarmWindow" />, by the <c>jb</c> build this pass would start.
+    ///     Determines whether the warm marker's write time is within <see cref="RecentlyWarmWindow" /> and the
+    ///     marker is not another <c>jb</c> build's.
     /// </summary>
     /// <remarks>
     ///     The build half is <see cref="JbWarmMarker.WrittenByAnotherBuild" />'s judgement, the same one the

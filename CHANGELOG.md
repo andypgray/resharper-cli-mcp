@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A cleanup through a solution filter marks the solution's cache warm only where it already was. The filter
+  loads the projects that own the files being cleaned and no others, yet the run left the same marker as a
+  whole-solution analysis: the next inspection was reported as warm while doing most of a cold run's work,
+  the pre-warm was skipped for an hour, and a new worktree could be seeded from a cache holding a few
+  projects. Such a cache stays unmarked and reads as `part-built` until an inspection or a solution-wide
+  cleanup of the solution itself succeeds, and a reset stays in force until then. Set `RESHARPER_MCP_CLEANUP_FILTER=off` to have the
+  server write no filter, so that every call loads the solution as it was given.
 - `resharper_cleanup` fails a call that passes no `profile` when the settings file it reads the default
   profile from exists and cannot be read: a file that is locked or denied, a link whose target is gone, or XML
   that does not parse (a `--` inside a comment is still tolerated). Such a call ran `Built-in: Full Cleanup`
@@ -41,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so an unplugged drive listed exactly as a deleted checkout does, and its cache was deleted 24 hours after
   its last run. A path whose first missing directory is in one of those places is kept. A mount elsewhere that
   removes its own mount point still reads as gone; `RESHARPER_MCP_CACHE_RECLAIM=off` covers it.
+- `resharper_reset_cache` withdraws the solution's warm marker before it deletes anything. The marker was
+  cleared after the deletes, so a call cancelled while a delete was being retried, or a marker another process
+  held open, left a partly deleted cache on record as warm, and a new worktree of the same solution could be
+  seeded from it. A marker that cannot be deleted is emptied of the cache's name instead, and where it can be
+  neither deleted nor emptied the reset deletes nothing and reports each generation with that reason.
 - A `JB_SETTINGS_PATH` file that declares no cleanup profile no longer hides the one the solution declares.
   `resharper_cleanup` read its default profile from the `JB_SETTINGS_PATH` file alone, so pointing the variable
   at a file with no `SilentCleanupProfile` entry ran `Built-in: Full Cleanup` over a solution whose own
@@ -67,10 +79,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file is read only where its location does not depend on the home directory, which is `%APPDATA%` on Windows.
   With `JB_CACHE_HOME` unset as well, a tool call that has found `jb` and its solution fails with an error that
   names the variable; setting it to a directory cures that.
+- The error for a call that timed out waiting for a solution's cache said the holder was another session. A
+  `resharper_reset_cache` issued while this server's own inspect or cleanup of the same solution was still
+  running got that message too. The error says which wait ran out: the one behind this server's own work, or
+  the one on the cache's lock file, which will not open while another process holds it. Neither says that a
+  `jb` run holds the cache, because a reset takes the same lock and runs none, and nor does the log line for a
+  wait that ended in time.
 - The log line for a run killed at the cap said `having reached 0 file(s)` when nothing had counted the
   run's files: a cleanup, a pre-warm, or a call whose client asked for no progress. That line ends
   `with no file count on record`, and the count, which is of the sweep `jb` was in, appears where that sweep
   had named a file.
+- `resharper_reset_cache` no longer closes its report by promising a cold rebuild when it dropped some of the
+  solution's cache generations and could not delete the rest. `jb` may reopen a generation that is still on
+  disk, so the report says that one may be there, under the line that says to retry, and the log line for the
+  reset says the same wherever a generation could not be deleted. For a checkout that no longer exists, that log
+  line said the cache was reclaimed whatever had happened; it says so only when every generation went.
 - The log entries for an unhandled exception and an unobserved task exception carry a source. They were
   written through the static logger and rendered with an empty source field, which the 1.5.0 entry said no
   line did.
@@ -84,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.DotSettings` or of the global settings file is not: `jb` mounts those itself, and the server adds no
   `--settings` for them. Every other file is passed, a project's own `.csproj.DotSettings` included. Both
   say so, and the README's row names the two exceptions.
+- The setup guide said a solution's cache is never seeded after a reset. The reset is recorded in a file,
+  and where that file could not be written or cannot be looked up, the next run may be seeded from another
+  checkout. The guide says so.
 - The setup guide said the `High` level keeps every line number, that a solution-wide inspection lands on
   `High` by construction, and that only `off` turns off the pre-warm, the cache reclaim and the cleanup
   filter. `High` lists the first twelve line entries of a group and counts the rest, a response is rendered
@@ -129,6 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   severity. Such a rule was listed once per severity, ranked by each part of its count, and counted once per
   severity in `(+N rule(s) not listed)`. Its issues are summed under one entry. The `Low` rollup, which
   prints the severity beside each rule, still lists it once per severity.
+- The setup guide described a cache with no marker as the remnant of a run that did not finish or that went
+  through a solution filter. It can also be the work of a run that finished: a `jb` started outside the server,
+  or a run whose marker could not be written. The guide says so, and says that seeding replaces such a cache
+  too. It also says that a pre-warm stopped at the cap, or cancelled, leaves a marker that was already there in
+  place.
 
 ### Security
 

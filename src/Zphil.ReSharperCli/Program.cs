@@ -28,8 +28,8 @@ if (!args.Contains("--stdio") && !Console.IsInputRedirected)
 }
 
 // Bring up the file logger and crash handlers before host building so a catastrophic startup failure
-// still lands in the post-mortem log. The resolved level is kept for the startup fingerprint, which must
-// report the sink's actual level.
+// still lands in the post-mortem log, where the platform names a folder to keep one in. The resolved level
+// is kept for the startup fingerprint, which must report the level in force.
 LogEventLevel logLevel = SerilogConfiguration.InitializeFileLogger();
 SerilogConfiguration.RegisterCrashHandlers();
 

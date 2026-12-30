@@ -80,9 +80,9 @@ public sealed class CacheTransplanterTests : IDisposable
     [Fact]
     public async Task TryTransplantAsync_GenerationWithAWarmMarker_LeavesItAlone()
     {
-        // A marker means a jb run against this path finished, so whatever is on disk is the
-        // solution's own analysis. Replacing that would be a delete this server was not asked for, and
-        // resetting first is how a caller asks for that.
+        // This marker represents a successful whole-solution run against this path. Replacing the solution's
+        // own analysis would be a delete this server was not asked for, and resetting first is how a caller
+        // asks for that.
         CacheHomes.PlantWarmDonor(_cacheHome, _mainSolution);
         string existing = CacheHomes.PlantWarmDonor(_cacheHome, _worktreeSolution);
         File.WriteAllText(Path.Combine(existing, "Db", "CURRENT"), "this solution's own");
@@ -181,8 +181,8 @@ public sealed class CacheTransplanterTests : IDisposable
     [Fact]
     public async Task TryTransplantAsync_AGenerationWithNoWarmMarker_IsNotADonor()
     {
-        // A directory alone says a cache exists; only a marker says a run against it finished. The
-        // difference is a usable index versus the husk of a run that was killed at the cap.
+        // A directory alone says a cache exists, and says nothing of whether a run against it finished. A
+        // donor is found through a marker that names it, and no marker names this one.
         CacheHomes.PlantGenerationFor(_cacheHome, _mainSolution);
 
         (await Transplanter().TryTransplantAsync(WorktreeConfig(), Ct)).ShouldBeFalse();

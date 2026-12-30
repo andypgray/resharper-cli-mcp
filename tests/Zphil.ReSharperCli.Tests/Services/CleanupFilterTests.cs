@@ -218,6 +218,20 @@ public sealed class CleanupFilterTests : IDisposable
     }
 
     [Theory]
+    [InlineData("%00/B.csproj")]
+    [InlineData("$(Root)/B/B.csproj")]
+    public void Decide_ReferenceThatCannotBeReadInAProjectTheFilesDoNotReach_StillFilters(string reference)
+    {
+        // C neither owns the file nor is referenced from A, so its references are never followed.
+        string solution = SolutionFiles.PlantThreeProjects(_root);
+        SolutionFiles.PlantProject(_root, "C/C.csproj", reference);
+
+        CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), ["A/Foo.cs"]);
+
+        scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause).ProjectCount.ShouldBe(2);
+    }
+
+    [Theory]
     [InlineData("A/A.csproj", "A/Bar.CS")]
     [InlineData("A/A.vbproj", "A/Foo.vb")]
     public void Decide_ASourceFileInItsProjectsLanguage_Filters(string project, string file)

@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.DotSettings` named a narrower profile. Where the named file declares none, the default is read from the
   file settings resolution lands on without the variable: `{solution}.DotSettings`, else the global file.
   `jb` applies the named file together with the solution's settings, not in place of them.
+- `resharper_cleanup` no longer fails before `jb` starts when a project of the solution declares a path that
+  cannot be resolved, such as a `Compile` item holding `%00`. The cleanup filter reads that `Compile` item,
+  `ProjectReference` or import as one it could not read, and loads the whole solution wherever it needed that
+  reading. Such an item or reference hides nothing else the project declares from the build-first note.
 - A `severity`, `detail` or `report` argument is read as one value name. A comma-separated list was read as a
   combination, so `severity: "Suggestion, Error"` ran at `Error` and could come back clean over a solution
   with warnings, and a signed number such as `+2` was accepted under a culture whose plus sign is not `+`.
@@ -120,6 +124,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every entry, above `No issues found.` where the rest was clean. The `Scope` line lists the other entries,
   and a `Named no file before the run` line names the ones the server found no file for when it checked. A
   line break inside an entry is written as `{CR}` or `{LF}`, so an entry stays on its header line.
+- The cleanup filter reads a project's files closer to the way MSBuild does. Each of these differences could
+  leave a referenced project out of the filter, to be resolved from build output that a stale build makes
+  wrong, or use the filter for a file a second project compiles, and nothing said so. An `Import` that lists
+  several files separated by semicolons is read as an import of each. A path written through
+  `$(MSBuildThisFileDirectory)`, `$(MSBuildProjectDirectory)` or `$(SolutionDir)` counts as one that needs
+  MSBuild to evaluate it where that directory's path holds `;` or `%`, because MSBuild reads either character as
+  part of the name in one of them and as a separator or an escape in another, or `$(`, which the filter read as
+  the start of a property. `ProjectReference` and `Compile`
+  items are matched without regard to letter case. A property whose name starts with `CustomBefore` or
+  `CustomAfter` is read as an import of its value, and so are `DirectoryPackagesPropsPath`,
+  `AfterMicrosoftNetSdkProps`, `BeforeTargetFrameworkInferenceTargets` and
+  `AfterTargetFrameworkInferenceTargets`. The file such a property names is read as one MSBuild may not import,
+  since the value can be replaced before the SDK reads it, and a path that uses a property set in that file
+  counts as one that needs MSBuild to evaluate it. An import whose property is first defined by a file read
+  after it is read under the unset value as well. A path that uses a property whose value uses one that only a
+  later file defines counts as one that needs MSBuild to evaluate it, and so does the value of a property the SDK
+  imports where that value uses one. An import whose path does not finish expanding, as one that uses a property
+  defined in terms of itself does not, loads the whole solution wherever the path starts.
+  Two other layouts load the whole solution, because in each the filter read a property as set where MSBuild
+  may leave it unset. One is a project that switches off, renames or moves the SDK's import of a
+  `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props`, or that redirects it while a
+  file of that name is above the project. The other is an import read as one MSBuild always takes, whose path
+  gains a second spelling from a file read after the import was followed. `Directory.Build.props`,
+  `Directory.Packages.props`, the project, its `.user` file and `Directory.Build.targets` are read in that order,
+  which is MSBuild's. An import whose path uses a property that a later file sets is followed after that file is
+  read, and the order inside one file and its imports is not followed. The setup guide states the order and its
+  limits, and `RESHARPER_MCP_CLEANUP_FILTER=off` covers a solution that depends on them.
 - A `jb` run whose call is already cancelled when the process runner is reached starts no process. A pre-warm
   stood down after its last check, while it read the cache state, started `jb` and killed it at once, and the
   call that stood it down waited for that kill before it could take the cache.
@@ -137,6 +168,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so `jb` is installed, but it was read as a candidate that could not be started: with the other candidate
   missing, the error said `jb` was not found. The error says `jb` is installed, lists the failed kill under
   `Tried`, and says that a process the probe started may still be running.
+- The cleanup filter no longer takes the value a project's files give `Configuration` or `Platform` as the
+  whole reading of a path. `jb` loads a project with the solution's `Configuration` and `Platform` as MSBuild
+  global properties, which override an assignment in a file (observed 2026-12-30 with `jb` 2026.3 on Windows,
+  under `inspectcode` and `cleanupcode`) unless the project names the property in `TreatAsLocalProperty`, and
+  where no assignment applies the SDK gives both a default. A reference such as
+  `../$(Configuration)/B.csproj` could name a project the filter left out, to be resolved from build output
+  that a stale build makes wrong. A path that uses either property where a file read sets it also counts as one
+  that needs MSBuild to evaluate it, and the setup guide lists when such a path loads the whole solution. Other
+  properties the SDK defaults are still read as unset where no assignment applies.
+  An `Import` under the MSBuild toolset with no `Sdk` attribute is no longer passed over where its path uses a
+  property function, such as `$(Configuration.ToLowerInvariant())`, of a property a file read sets or of a
+  directory property: the value can hold a `;` and name a second file, so the whole solution loads.
 - A response cut by the last-resort `RESPONSE TRUNCATED` backstop stays within the output budget, footer
   included. The cut was taken at the budget and the footer was added after it, so such a response ran over by
   up to the length of the footer and its hint. The cut leaves room for the footer, so it can fall earlier and
@@ -155,6 +198,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   severity. Such a rule was listed once per severity, ranked by each part of its count, and counted once per
   severity in `(+N rule(s) not listed)`. Its issues are summed under one entry. The `Low` rollup, which
   prints the severity beside each rule, still lists it once per severity.
+- The cleanup filter leaves a `GetPathOfFileAbove` lookup of `Directory.Build.props` or
+  `Directory.Build.targets` unfollowed only where the import shows that the lookup starts at the project's
+  directory or one above it. Such an import, written in a project file or a `Directory.Build` file above it,
+  was left unfollowed wherever it started, on the ground that the files above a project are read anyway. A
+  lookup from a sibling directory returns a file that was never read, and a `ProjectReference` declared there
+  was missing from the filter. The start is shown where the import's `Project` is the lookup alone, both of
+  its arguments are in single quotes and the second is an absolute path to such a directory, in the letter
+  case the project's path has, once `$(MSBuildThisFileDirectory)` and `$(MSBuildProjectDirectory)` are
+  substituted. A relative start, a start through any other property, a start that holds a `;` or uses
+  `$(MSBuildProjectDirectory)` more often than the filter expands, a lookup with no second argument, an
+  argument without single quotes, a lookup kept in a property, a file or directory name in another letter case
+  and anything written beside the lookup load the whole solution. So do a lookup of `Directory.Build.targets`
+  written anywhere but a `Directory.Build.targets` file, which MSBuild evaluates ahead of its usual place,
+  and, off Windows, a start that holds a backslash.
 - The setup guide described a cache with no marker as the remnant of a run that did not finish or that went
   through a solution filter. It can also be the work of a run that finished: a `jb` started outside the server,
   or a run whose marker could not be written. The guide says so, and says that seeding replaces such a cache

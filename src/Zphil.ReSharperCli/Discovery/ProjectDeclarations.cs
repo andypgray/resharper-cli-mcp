@@ -6,26 +6,37 @@ namespace Zphil.ReSharperCli.Discovery;
 ///     project.
 /// </summary>
 /// <remarks>
-///     The two item readings can decline on their own, because each reader needs only one of them: the reference
-///     closure never looks at a <c>Compile</c> item, and the owner proof never follows a reference.
+///     An item that cannot be read declines the reading of its own kind, so that the other is left to a reader
+///     that needs it alone: the reference closure never looks at a <c>Compile</c> item, and the owner proof never
+///     follows a reference. An import with a path that could not be followed declines both, unless
+///     <see cref="ProjectGraph" /> finds that the path can declare nothing the closure needs. One from the package
+///     folder is such a path, and declines the <c>Compile</c> items alone, since it could declare one. A project was
+///     read in full only when neither declined. The readable items serve a reader that looks for an item naming a
+///     file, where an item left out costs a finding and never a proof.
 /// </remarks>
-/// <param name="References">The absolute path of every project it references, or why one needs MSBuild.</param>
-/// <param name="CompileItems">Every <c>Compile</c> item its files declare, or why one needs MSBuild.</param>
+/// <param name="References">
+///     The absolute path of every project it references, or why one needs MSBuild or does not resolve to a path, or
+///     why an import declined both item readings.
+/// </param>
+/// <param name="CompileItems">
+///     Every <c>Compile</c> item its files declare, or why one needs MSBuild or does not resolve to a path, or why
+///     an import that was not followed can hide one.
+/// </param>
+/// <param name="ReadableCompileItems">
+///     The <c>Compile</c> items that could be read whatever <paramref name="CompileItems" /> says: each item with
+///     the paths of its value that resolved, an entry that needs MSBuild or does not resolve left out.
+/// </param>
 /// <param name="DefaultItemSwitches">
 ///     Every value <c>EnableDefaultCompileItems</c> or <c>EnableDefaultItems</c> is assigned, as written and
 ///     trimmed, conditions ignored.
 /// </param>
 /// <param name="IsSdkStyle">Whether the project file itself names an SDK.</param>
-/// <param name="UnreadImport">
-///     Why an import from the package folder was left unread, when one was: the closure needs nothing from it, but
-///     it could declare a <c>Compile</c> item.
-/// </param>
 internal sealed record ProjectDeclarations(
     ModelReading<IReadOnlyList<string>> References,
     ModelReading<IReadOnlyList<CompileItem>> CompileItems,
+    IReadOnlyList<CompileItem> ReadableCompileItems,
     IReadOnlyList<DefaultItemSwitch> DefaultItemSwitches,
-    bool IsSdkStyle,
-    string? UnreadImport);
+    bool IsSdkStyle);
 
 /// <summary>Defines what a <c>Compile</c> element does to the project's list of compiled files.</summary>
 internal enum CompileOperation

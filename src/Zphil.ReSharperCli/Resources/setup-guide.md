@@ -176,16 +176,63 @@ A file's owner is the one project in the nearest directory above it that holds a
 only when that project is provably the only one compiling the file. Every project's `Compile` items are read
 for that proof, and so are the owner's switches for default items. References and items are read from each
 project file, its `.user` file, every `Directory.Build.props`, `Directory.Build.targets` and
-`Directory.Packages.props` above it, every file those import, and the file each of the SDK's import hooks
-names (`DirectoryBuildPropsPath`, `DirectoryBuildTargetsPath`, and the `CustomBefore…`/`CustomAfter…` and
-`Before`/`AfterMicrosoftNETSdkTargets` properties). A path may use `$(MSBuildThisFileDirectory)`, `$(MSBuildProjectDirectory)`, `$(SolutionDir)`, and any
+`Directory.Packages.props` above it, every file those import, and the file a property names where the SDK
+imports that property's value: `DirectoryBuildPropsPath`, `DirectoryBuildTargetsPath`,
+`DirectoryPackagesPropsPath`, `BeforeMicrosoftNETSdkTargets`, `AfterMicrosoftNETSdkTargets`,
+`AfterMicrosoftNetSdkProps`, `BeforeTargetFrameworkInferenceTargets`, `AfterTargetFrameworkInferenceTargets`,
+and any property whose name starts with `CustomBefore` or `CustomAfter`. Such a file counts as one MSBuild may
+not import, because the value can be replaced before the SDK reads it, or set after. A property that names one of
+the SDK's own files by default, such as `LanguageTargets`, is not read this way. A path may use `$(MSBuildThisFileDirectory)`, `$(MSBuildProjectDirectory)`, `$(SolutionDir)`, and any
 property the files read define in a `PropertyGroup`. Conditions are ignored, so a reference only some
 configuration takes is loaded anyway, a property given two values names both, and a property set only under a
-condition, or in a file MSBuild may not import, also names the spelling it has unset. A `Compile` item with a wildcard counts as naming every file
+condition, in a file imported under one or by a path with several spellings, or in a file above the nearest of
+its name, also names the spelling it has unset. A default the SDK would give the property there is not read.
+`Configuration` and `Platform` are not read from the files alone: `jb` loads a project with the solution's
+`Configuration` and `Platform` as MSBuild global properties, which override an assignment in a file (observed
+2026-12-30 with `jb` 2026.3 on Windows), except in a project that names the property in `TreatAsLocalProperty`,
+an attribute the filter does not read. A path that uses either where a file read sets it, with or without a
+condition, directly, in a property function such as `$(Configuration.ToLowerInvariant())` or through another
+property's value, also counts as one that needs MSBuild to evaluate it, and an `Import` with such a path and no
+`Sdk` attribute loads the whole solution even under the NuGet package folder or the MSBuild toolset. An `Import`
+with an `Sdk` attribute names a file of that SDK and is not read. A
+path that uses a property set in the file of an import hook, in one entry of an `Import` that lists several
+files, or in a file an `Import` names only where no file read before it defines a property in its path, counts as
+one that needs MSBuild to evaluate it, because the property may hold such a default. So does a path that uses one
+of the three directory properties where that directory's path holds `;`, `%` or `$(`. MSBuild may read `;` as a
+separator and `%` as an escape, and which it does differs by property. The filter would read `$(` as the start of
+a property, where MSBuild takes it as part of the name. A value a file assigns to `MSBuildProjectDirectory` or
+`SolutionDir` is not read where that directory's path holds one of the three, and one a file assigns to
+`MSBuildThisFileDirectory` is not read in any directory.
+These files are read in the order MSBuild evaluates them: `Directory.Build.props`, `Directory.Packages.props`,
+the project, its `.user` file, then `Directory.Build.targets`. The files one of them imports are read before the
+next, except where an import's path uses a property that a later file defines or gives another value: the file
+that value names is read after the later file. Where several directories above the project hold a file of one
+name, those files are read together, nearest first, and then the files they import. A property counts as defined
+wherever a path uses it, with two exceptions. An `Import` met before any file read defines its property is read
+under the unset value too. A property whose value uses one that only a later file in that order defines is not
+known, so a path that uses it counts as one that needs MSBuild to evaluate it, and so does the value itself where
+the SDK imports what the property names.
+The order inside one of those files and its imports, or among the files of one name, is not followed, so an
+import or a value above the definition of the property it uses, in the same file, is read as if the property
+were set. For a solution that relies on a property being unset there, set `RESHARPER_MCP_CLEANUP_FILTER=off`.
+A `Compile` item with a wildcard counts as naming every file
 under the directory before its first wildcard, and its `Exclude` is ignored. An import under the NuGet package
 folder or the MSBuild toolset (`$(NuGetPackageRoot)`, `$(MSBuildExtensionsPath)`, `$(MSBuildToolsPath)`,
 `$(MSBuildBinPath)`, `$(MSBuildSDKsPath)`, `$(VSToolsPath)`) is not followed, since neither holds a solution's
 projects.
+An import that is a `GetPathOfFileAbove` lookup of `Directory.Build.props` or `Directory.Build.targets`,
+written in the project file or in a `Directory.Build.props`, `Directory.Build.targets` or
+`Directory.Packages.props` above it, is not followed either, where both of its arguments are in single quotes
+and the second is an absolute path to the project's directory or one above it, in the letter case the
+project's path has, once `$(MSBuildThisFileDirectory)` and `$(MSBuildProjectDirectory)` are substituted, and
+the directory a property there stands for has no `;`, `%` or `$(` in its path: the files such a lookup can find are
+read already. A lookup of `Directory.Build.targets` qualifies only in a `Directory.Build.targets` file, since
+anywhere else MSBuild evaluates the file it finds ahead of its usual place. Any other property in the second
+argument, more uses of `$(MSBuildProjectDirectory)` there than the filter expands, a `;` in it, a relative
+path, a directory name in another letter case, a backslash in it off Windows, a lookup with no second
+argument, an argument without single quotes, a lookup kept in a property, a file name in another letter case,
+anything written beside the lookup, and the same lookup in any other file count as an import that needs
+MSBuild to evaluate it.
 
 A cleanup loads the whole solution when:
 
@@ -202,11 +249,34 @@ A cleanup loads the whole solution when:
   project's `.projitems`, a glob), or a project in a directory above the owner's, whose default items could,
 - any project imports a file from the NuGet package folder, which is not read and could declare a `Compile`
   item,
-- the solution or a project file cannot be read, a `ProjectReference` needs MSBuild to evaluate it (a
-  property none of those files defines, an item list or a wildcard), or so does a `Compile` item (a property
-  or an item list), or an import hook names a relative path,
-- an import needs MSBuild to evaluate it and is not under the package folder or the toolset, because a
-  reference or item declared inside it could not be seen,
+- the solution or a project file cannot be read, or one of the properties above whose value is read as an
+  import names a relative path,
+- a `Compile` item of any project needs MSBuild to evaluate it (a property none of those files defines,
+  `Configuration` or `Platform`, or an item list) or names a path that does not resolve,
+- a `ProjectReference` of a project the cleanup would load needs MSBuild to evaluate it (such a property, an
+  item list or a wildcard) or names a path that does not resolve; the references of the other projects are not
+  followed,
+- an import in any project, other than an `Import` with an `Sdk` attribute, which is not read, needs MSBuild to
+  evaluate it and is neither under the package folder or the toolset
+  nor a `Directory.Build` lookup left unfollowed as described above, uses `Configuration` or `Platform` where
+  a file read sets either, even under the package folder or the toolset, uses a property function of another
+  property a file read sets or of one of the three directory properties, there too, uses a property
+  that takes too many values or steps to expand, as one defined in terms of itself does, uses a property whose
+  value uses one that only a later file defines, uses one of the three directory properties where that
+  directory's path holds `;`, `%` or `$(`, or names a path that does not resolve, because a reference or item
+  declared inside it could not be seen,
+- the value of a property whose file the SDK imports uses a property that only a later file defines, for the
+  same reason,
+- a file read for any project sets a property that decides whether the SDK imports a `Directory.Build.props`,
+  `Directory.Build.targets` or `Directory.Packages.props`, or which one: the switch
+  (`ImportDirectoryBuildProps` and its counterparts), the SDK's private properties that rename or move the
+  lookup (`_DirectoryBuildPropsFile`, `_DirectoryBuildPropsBasePath` and their counterparts), or
+  `AlternateCommonProps`,
+- a file read for any project redirects one of those imports (`DirectoryBuildPropsPath` and its counterparts)
+  while a file of that name is above the project, because MSBuild may then not import the file that was read,
+- an import in any project had one path when it was followed and has a second once a property set in a file
+  read after it is known, where the first file was read as one MSBuild always imports; an import under a
+  condition, or in a file MSBuild may not import, is read under both paths instead,
 - the files' projects and their references are every project in the solution.
 
 A file two projects compile is still cleaned as one of them sees it. Measured on 2026-11-14 with `jb`

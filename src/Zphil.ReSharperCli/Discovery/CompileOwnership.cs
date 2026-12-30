@@ -67,8 +67,6 @@ internal static class CompileOwnership
             ModelReading<ProjectDeclarations> reading = readings.Of(project.FullPath);
             if (reading.Value is null) return Decline(reading.Declined!);
 
-            if (reading.Value.UnreadImport is { } unread) return Decline(unread);
-
             ModelReading<IReadOnlyList<CompileItem>> items = reading.Value.CompileItems;
             if (items.Value is null) return Decline(items.Declined!);
 

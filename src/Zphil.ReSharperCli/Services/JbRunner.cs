@@ -134,7 +134,9 @@ internal sealed class JbRunner(
     ///         <paramref name="arguments" /> must name in place of the solution, the slot, the lock, the seeding and
     ///         the cache state still key off the solution, because <c>jb</c> opens the cache generation of the
     ///         solution a filter names. The filter is written once that lease is held, the one lease its path
-    ///         belongs to (<see cref="CleanupFilter.PathFor" />).
+    ///         belongs to (<see cref="CleanupFilter.PathFor" />). A caller's filter, which
+    ///         <paramref name="config" /> carries, is keyed the same way and is likewise a run through a filter for
+    ///         the warm marker.
     ///     </para>
     ///     <para>
     ///         Where <paramref name="scope" /> chose no filter, it is read only to word the timed-out message of a
@@ -186,18 +188,20 @@ internal sealed class JbRunner(
             using IDisposable runLease = await runLock.AcquireAsync(config.SolutionPath, config.CacheHome, cancellationToken);
             TimeSpan queueWait = queued.Elapsed;
 
+            if (FilterRetargeted(config) is { } retargeted) throw new UserErrorException(retargeted);
+
             if (filter is not null) WriteFilter(filter);
 
             progress?.Seeding();
             bool seeded = await transplanter.TryTransplantAsync(config, cancellationToken);
 
-            bool throughFilter = filter is not null;
+            bool throughFilter = filter is not null || config.SolutionFilterPath is not null;
 
             // Read here rather than inside the spawn, and after the transplant decision: this is the state jb
             // is about to open, and it is quoted both by the run line inside the spawn and by the timeout
             // message outside it.
             JbCacheState cache = JbCacheState.Read(
-                config.SolutionPath, config.CacheHome, seeded, config.JbVersion, filter is null ? arguments[0] : null, logger);
+                config.SolutionPath, config.CacheHome, seeded, config.JbVersion, throughFilter ? null : arguments[0], logger);
 
             ProcessResult result;
             try
@@ -269,6 +273,13 @@ internal sealed class JbRunner(
                 return SpeculativeRunOutcome.NotStarted;
             }
 
+            if (FilterRetargeted(config) is { } retargeted)
+            {
+                logger.LogDebug("Skipping speculative work on {SolutionPath}: {Reason}", config.SolutionPath, retargeted);
+
+                return SpeculativeRunOutcome.NotStarted;
+            }
+
             bool seeded = await transplanter.TryTransplantAsync(config, speculative.Token);
 
             // A pass stood down during the transplant ends here: without this check it would read the cache
@@ -276,15 +287,18 @@ internal sealed class JbRunner(
             // not start.
             speculative.Token.ThrowIfCancellationRequested();
 
+            bool throughFilter = config.SolutionFilterPath is not null;
             JbCacheState cache = JbCacheState.Read(
-                config.SolutionPath, config.CacheHome, seeded, config.JbVersion, arguments[0], logger);
+                config.SolutionPath, config.CacheHome, seeded, config.JbVersion, throughFilter ? null : arguments[0], logger);
 
             // Zero queue wait: TryAcquire does not wait, so a lease in hand was uncontended. No progress
             // reporter: nobody is waiting on this run.
             CompletedSpawn spawn = await SpawnAsync(
-                config, arguments, TimeSpan.Zero, Speculative, cache, false, null, speculative.Token);
+                config, arguments, TimeSpan.Zero, Speculative, cache, throughFilter, null, speculative.Token);
 
-            return spawn.Result.ExitCode == 0 ? SpeculativeRunOutcome.Completed : SpeculativeRunOutcome.Failed;
+            if (spawn.Result.ExitCode != 0) return SpeculativeRunOutcome.Failed;
+
+            return spawn.LeftCacheWarm ? SpeculativeRunOutcome.Completed : SpeculativeRunOutcome.Partial;
         }
         catch (ProcessTimeoutException)
         {
@@ -304,6 +318,37 @@ internal sealed class JbRunner(
     }
 
     /// <summary>
+    ///     Returns why a caller's solution filter can no longer be run under the lease taken for
+    ///     <paramref name="config" />, or <see langword="null" /> when it still names that solution or the
+    ///     config carries no caller's filter.
+    /// </summary>
+    /// <remarks>
+    ///     A lease is taken on what was read before it, and the filter is the caller's file, which nothing here
+    ///     locks. Read again once the lease is held, the solution it names is compared by the lease's own key.
+    ///     <c>jb</c> reads the file once more after this, so an edit made in that last interval is not seen.
+    /// </remarks>
+    private static string? FilterRetargeted(ResolvedConfig config)
+    {
+        if (config.SolutionFilterPath is not { } filterPath) return null;
+
+        string named;
+        try
+        {
+            named = SolutionFilterFile.ReadSolutionPath(filterPath);
+        }
+        catch (UserErrorException exception)
+        {
+            return exception.Message;
+        }
+
+        string leased = JbSidecar.ComputeKey(config.SolutionPath, config.CacheHome);
+        if (JbSidecar.ComputeKey(named, config.CacheHome) == leased) return null;
+
+        return $"The solution filter \"{filterPath}\" changed while this call waited: it named the solution "
+               + $"\"{config.SolutionPath}\" and names \"{named}\". Call again.";
+    }
+
+    /// <summary>
     ///     Spawns <c>jb</c>, logging the run's opening line before it starts and a line for however it ends.
     /// </summary>
     /// <remarks>
@@ -312,8 +357,8 @@ internal sealed class JbRunner(
     ///         it started in, unless no run is comparable with it. A clean exit of a run against the solution
     ///         itself, an inspection or a solution-wide cleanup, also stamps the warm marker and clears any cold
     ///         tombstone a reset left: the run analysed the whole solution into this generation, so the cache it
-    ///         leaves is the solution's own. A run through a solution filter (<paramref name="throughFilter" />)
-    ///         loads some of the projects and builds their share of the same
+    ///         leaves is the solution's own. A run through a solution filter (<paramref name="throughFilter" />),
+    ///         the server's own or a caller's, loads some of the projects and builds their share of the same
     ///         generation, so it does both only where <see cref="KeptWarm" /> finds that it kept a warm cache warm.
     ///         Otherwise it does neither, and <see cref="StopNamingADonor" /> settles the marker that is there. A run
     ///         killed at the cap or one that exited non-zero reaches none of them.
@@ -686,21 +731,33 @@ internal sealed class JbRunner(
     }
 
     /// <summary>
-    ///     Builds the <c>--include</c> argument: one argument joining the patterns with <c>;</c>, each made
-    ///     relative to <paramref name="solutionDirectory" /> by <see cref="FilePathList.ToIncludePattern" />.
+    ///     Builds the <c>--include</c> argument: one argument joining the patterns with <c>;</c>, each spelt by
+    ///     <see cref="FilePathList.IncludePatternFor" />.
     /// </summary>
-    internal static string IncludeArgument(IReadOnlyList<string> files, string solutionDirectory)
+    internal static string IncludeArgument(IReadOnlyList<string> files, string solutionDirectory, bool throughCallersFilter)
     {
-        IEnumerable<string> patterns = files.Select(file => FilePathList.ToIncludePattern(file, solutionDirectory));
+        IEnumerable<string> patterns = files.Select(file => FilePathList.IncludePatternFor(file, solutionDirectory, throughCallersFilter));
         return IncludeArgument(patterns);
     }
 
     /// <summary>
     ///     Builds the <c>--include</c> argument over <paramref name="patterns" />, each already spelt for <c>jb</c>.
     /// </summary>
+    /// <remarks>
+    ///     <c>jb</c> reads <c>;</c> as the separator, so a pattern that holds one would reach it as several.
+    ///     Such a pattern throws a <see cref="UserErrorException" />, whichever spelling produced it. The
+    ///     message says no run was started, so the argument must be built before the run.
+    /// </remarks>
     internal static string IncludeArgument(IEnumerable<string> patterns)
     {
-        return $"--include={string.Join(";", patterns)}";
+        List<string> joined = patterns.ToList();
+        string? holdsSeparator = joined.FirstOrDefault(pattern => pattern.Contains(';'));
+        if (holdsSeparator is not null)
+            throw new UserErrorException(
+                $"The --include pattern \"{holdsSeparator}\" holds \";\", which jb reads as the separator between "
+                + "include patterns, so it cannot reach jb as one pattern. No jb run was started.");
+
+        return $"--include={string.Join(";", joined)}";
     }
 
     /// <summary>

@@ -19,8 +19,9 @@ internal static class Configs
         return With(solutionPath, cacheHome, jbVersion: jbVersion);
     }
 
-    /// <summary>Builds the <see cref="Bare" /> config with the settings and extension axes named.</summary>
-    /// <remarks>For a test pinning what each of them puts on <c>jb</c>'s command line.</remarks>
+    /// <summary>
+    ///     Builds the <see cref="Bare" /> config with the settings, extension and caller's filter axes named.
+    /// </summary>
     public static ResolvedConfig With(
         string solutionPath,
         string cacheHome,
@@ -28,7 +29,8 @@ internal static class Configs
         bool settingsIsCustomLayer = false,
         string? extensions = null,
         string? extensionSource = null,
-        string? jbVersion = null)
+        string? jbVersion = null,
+        string? solutionFilterPath = null)
     {
         return new ResolvedConfig(
             solutionPath,
@@ -41,6 +43,7 @@ internal static class Configs
             extensionSource,
             "jb",
             new ConfigWarnings(null),
-            jbVersion);
+            jbVersion,
+            solutionFilterPath);
     }
 }

@@ -9,8 +9,7 @@ using Zphil.ReSharperCli.Tests.TestSupport;
 namespace Zphil.ReSharperCli.Tests.Services;
 
 /// <summary>
-///     Pins the <see cref="FilePathList" /> members whose contract a table of examples cannot state,
-///     <see cref="FilePathList.Split" /> and <see cref="FilePathList.ToIncludePattern" />.
+///     Pins the <see cref="FilePathList" /> members whose contract a table of examples cannot state.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -20,8 +19,11 @@ namespace Zphil.ReSharperCli.Tests.Services;
 ///         disagreement only if it guessed where the first split falls.
 ///     </para>
 ///     <para>
-///         <see cref="FilePathList.ToIncludePattern" /> has to be total, and which strings a path API refuses is
-///         what a generator finds and a reader does not.
+///         <see cref="FilePathList.ToIncludePattern" />, <see cref="FilePathList.LeavesDirectory" /> and
+///         <see cref="FilePathList.ToCallerFilterIncludePattern" /> have to be total, and which strings a path API
+///         refuses is what a generator finds and a reader does not.
+///         <see cref="FilePathList.ThrowIfUnpassable" /> has to accept an entry or refuse it by name, whatever the
+///         path APIs make of it.
 ///     </para>
 ///     <para>
 ///         Every fragment the splitting generators produce is relative, and the solution directory is a freshly
@@ -91,14 +93,111 @@ public sealed class FilePathListPropertyTests : IDisposable
             HostileEntry().ToArbitrary(),
             entry =>
             {
-                // Translation runs on the way to jb, after validation has decided the call is
-                // worth making, so an entry the path APIs refuse has to be left for the error that names it
-                // rather than crash a run the caller is already waiting on.
+                // An entry the path APIs refuse has to be left for the error that names it rather than crash the
+                // call.
                 Should.NotThrow(
                     () => FilePathList.ToIncludePattern(entry, _solutionDirectory),
                     $"An entry of {entry.Length} characters, \"{HostileStrings.Excerpt(entry)}\", must translate or be kept "
                     + "verbatim, never throw.");
             });
+    }
+
+    [Property]
+    public Property LeavesDirectory_AnyEntryIncludingOnesThePathApisReject_NeverThrows()
+    {
+        return Prop.ForAll(
+            HostileEntry().ToArbitrary(),
+            entry =>
+            {
+                // It decides whether a cleanup is refused, and a throw would replace that answer with an
+                // unexpected error naming no entry.
+                Should.NotThrow(
+                    () => FilePathList.LeavesDirectory(entry, _solutionDirectory),
+                    $"An entry of {entry.Length} characters, \"{HostileStrings.Excerpt(entry)}\", must be judged inside or "
+                    + "outside, never throw.");
+            });
+    }
+
+    [Property]
+    public Property ToCallerFilterIncludePattern_AnyEntryIncludingOnesThePathApisReject_NeverThrows()
+    {
+        return Prop.ForAll(
+            HostileEntry().ToArbitrary(),
+            entry =>
+            {
+                // ToFilterIncludePattern throws on an entry that does not resolve, so this holds only while such
+                // an entry is never handed to it.
+                Should.NotThrow(
+                    () => FilePathList.ToCallerFilterIncludePattern(entry, _solutionDirectory),
+                    $"An entry of {entry.Length} characters, \"{HostileStrings.Excerpt(entry)}\", must translate or be kept "
+                    + "verbatim, never throw.");
+            });
+    }
+
+    [Property]
+    public Property ThrowIfUnpassable_AnySplitList_IsAcceptedExactlyWhenItsEntriesJoinBackWhole()
+    {
+        return Prop.ForAll(
+            EntryListEndingInAnAwkwardOne().ToArbitrary(),
+            files =>
+            {
+                IReadOnlyList<string> split = FilePathList.Split(files, _solutionDirectory);
+
+                // Every entry drawn is relative, so its pattern is the entry itself.
+                string joined = string.Join(";", split);
+                bool carriedWhole = !joined.Contains('\0') && joined.Split(';').SequenceEqual(split);
+
+                IsAccepted(split).ShouldBe(
+                    carriedWhole,
+                    $"[{string.Join(" | ", files)}] split to [{string.Join(" | ", split)}], which must be accepted "
+                    + "exactly when jb, splitting the joined patterns at \";\", reads back the same entries and no "
+                    + "NUL cuts them short.");
+            });
+    }
+
+    [Property]
+    public Property ThrowIfUnpassable_AnyEntryIncludingOnesThePathApisReject_RefusesOrAcceptsAndNothingElse()
+    {
+        Gen<(string Entry, bool ThroughCallersFilter)> cases = HostileEntry().SelectMany(
+            _ => Gen.Elements(true, false),
+            (entry, throughCallersFilter) => (entry, throughCallersFilter));
+
+        return Prop.ForAll(
+            cases.ToArbitrary(),
+            drawn =>
+            {
+                // A refusal names the entry. Any other exception would reach the caller as an unexpected error
+                // that names none.
+                Should.NotThrow(
+                    () => RefuseOrAccept(drawn.Entry, drawn.ThroughCallersFilter),
+                    $"An entry of {drawn.Entry.Length} characters, \"{HostileStrings.Excerpt(drawn.Entry)}\", must be accepted "
+                    + "or refused by name, never fail another way.");
+            });
+
+        void RefuseOrAccept(string entry, bool throughCallersFilter)
+        {
+            try
+            {
+                FilePathList.ThrowIfUnpassable([entry], _solutionDirectory, throughCallersFilter);
+            }
+            catch (UserErrorException)
+            {
+                // The refusal is one of the two answers allowed.
+            }
+        }
+    }
+
+    private bool IsAccepted(IReadOnlyList<string> entries)
+    {
+        try
+        {
+            FilePathList.ThrowIfUnpassable(entries, _solutionDirectory, false);
+            return true;
+        }
+        catch (UserErrorException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -134,6 +233,17 @@ public sealed class FilePathListPropertyTests : IDisposable
         return Gen.Choose(1, 5)
             .SelectMany(count => Entry().ListOf(count))
             .Select(entries => (IReadOnlyList<string>)entries.ToList());
+    }
+
+    /// <summary>
+    ///     Generates an <see cref="EntryList" /> with one more entry: one the split leaves a <c>;</c> in, one that
+    ///     holds a NUL, or a plain path.
+    /// </summary>
+    private static Gen<IReadOnlyList<string>> EntryListEndingInAnAwkwardOne()
+    {
+        return EntryList().SelectMany(
+            _ => Gen.Elements(";", ",;,", "src/\0.cs", "src/*.cs\0.bak", "a\0;b", "src/A.cs"),
+            (entries, last) => (IReadOnlyList<string>)[.. entries, last]);
     }
 
     /// <summary>

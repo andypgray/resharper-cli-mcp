@@ -58,10 +58,11 @@ internal sealed class ResharperTools(
         "Path to the .sln, .slnx or .slnf to run against. Overrides JB_SOLUTION_PATH and working-directory discovery.";
 
     private const string JoinedPathsNote =
-        " An element joining several paths with ; or , is split into separate paths.";
+        " Pass one path per element. An element joining several with ; or , is split, or refused where it starts "
+        + "with an absolute path that shares with the solution a directory that has ; or , in its name.";
 
-    // jb's --include takes relative paths only, so an absolute one is translated before it is passed; what that
-    // cannot fix is a file in no project.
+    // jb's --include matches no absolute path on the solution's own volume, so one is translated before it is
+    // passed; what that cannot fix is a file in no project.
     private const string PathAnchorNote =
         " Each is relative to the solution root, or absolute. jb matches them against the files that belong "
         + "to a project in the solution, so one that is on disk but in no project matches nothing, which "
@@ -117,18 +118,25 @@ internal sealed class ResharperTools(
         await using ProgressSink? progress = ProgressSink.For(context, logger);
         Action<string>? onProgress = progress is null ? null : progress.Send;
 
-        // Ahead of the run: this is the one argument whose translation can fail, and a failure here after jb
-        // has spent minutes would have cost those minutes to learn nothing.
+        // Ahead of the run: the translation can fail, and a failure here after jb has spent minutes would have
+        // cost those minutes to learn nothing.
         DetailLevel cap = CapFor(detail);
 
         ResolvedConfig config = await configResolver.ResolveAsync(solutionPath, cancellationToken);
 
-        // An entry joining several paths would reach jb as one --include pattern that matches nothing.
+        // An entry joining several paths with commas would reach jb as one --include pattern that matches nothing.
         IReadOnlyList<string>? scope = FilePathList.Split(files, config.SolutionDirectory);
 
-        // Classified here, before the run and by the rule cleanup applies before its own, rather than by
-        // the note that reports them: a formatter reads nothing from disk.
-        List<string> missingScope = scope is null ? [] : FilePathList.FindMissing(scope, config.SolutionDirectory);
+        // Ahead of the run, as the detail cap is: an entry jb would read as several patterns, or could not be
+        // handed at all, is refused before an inspection has cost anything.
+        bool throughCallersFilter = config.SolutionFilterPath is not null;
+        FilePathList.ThrowIfUnpassable(scope, config.SolutionDirectory, throughCallersFilter);
+
+        // Classified here, before the run, rather than by the note that reports them: a formatter reads nothing
+        // from disk.
+        List<string> missingScope = scope is null
+            ? []
+            : FilePathList.FindMissing(scope, config.SolutionDirectory, throughCallersFilter);
 
         IReadOnlyList<InspectIssue> issues = await inspectService.RunAsync(
             config, scope, severity, cancellationToken, onProgress);
@@ -195,7 +203,7 @@ internal sealed class ResharperTools(
     /// <remarks>
     ///     Composed here rather than in <see cref="InspectReportWriter" />, so that class stays about files and
     ///     <c>Formatting/</c> keeps owning what a rendering looks like. Written even when there are no issues, so
-    ///     a report asked for always names a file that exists.
+    ///     a clean run leaves a file to read as well.
     /// </remarks>
     private InspectReportOutcome? WriteReport(
         InspectReport report,
@@ -210,14 +218,14 @@ internal sealed class ResharperTools(
 
         string document = InspectReportDocument.Compose(
             renderFull(),
-            config.SolutionPath,
+            config.TargetPath,
             severity.ToJbToken(),
             scope,
             missingScope,
             DateTimeOffset.UtcNow,
             settingsWarning);
 
-        return reportWriter.WriteMarkdown(document, config.SolutionPath);
+        return reportWriter.WriteMarkdown(document, config.TargetPath);
     }
 
     [McpServerTool(
@@ -261,6 +269,10 @@ internal sealed class ResharperTools(
         // list. An entry that names a real file is never reinterpreted, so this can only rescue a call that
         // was going to fail — the bar a tool that rewrites files has to clear.
         IReadOnlyList<string> paths = FilePathList.Split(files, config.SolutionDirectory);
+
+        // An entry the split kept whole can still hold jb's own separator, and a tool that rewrites files hands
+        // jb no pattern it would read as other files.
+        FilePathList.ThrowIfUnpassable(paths, config.SolutionDirectory, config.SolutionFilterPath is not null);
 
         CleanupOutcome outcome = await cleanupService.RunAsync(
             config, paths, profile, cancellationToken, onProgress);
@@ -350,8 +362,8 @@ internal sealed class ResharperTools(
     /// <remarks>
     ///     Lives with the tools so the generic backstop needs no per-tool knowledge, and a new tool contributes
     ///     its hint here. Keyed by tool name alone, it cannot know a report was already written and suggests one
-    ///     anyway, which is harmless: the note naming the file is a prefix and survives the cut, so the path is
-    ///     still above the footer that repeats the offer.
+    ///     anyway, which is harmless: the note naming the file is a prefix, and where it survives the cut
+    ///     (<c>InspectReportNote</c> names the exception) the path is still above the footer that repeats the offer.
     /// </remarks>
     internal static string TruncationHintFor(string? toolName)
     {

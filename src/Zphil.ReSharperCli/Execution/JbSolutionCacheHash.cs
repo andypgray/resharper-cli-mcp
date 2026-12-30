@@ -23,9 +23,9 @@ internal static class JbSolutionCacheHash
     ///     name.
     /// </summary>
     /// <remarks>
-    ///     Takes the absolute path exactly as <c>ResolvedConfig</c> resolved it, the string this server hands
-    ///     <c>jb</c>: the hash has to be computed over the same string on both sides, so nothing is normalised
-    ///     here beyond the case fold.
+    ///     Takes the absolute path exactly as <c>ResolvedConfig</c> resolved it, the string <c>jb</c> hashes: the
+    ///     solution path this server hands it, or the one a caller's solution filter names. The hash has to be
+    ///     computed over the same string on both sides, so nothing is normalised here beyond the case fold.
     /// </remarks>
     internal static string Compute(string solutionPath)
     {

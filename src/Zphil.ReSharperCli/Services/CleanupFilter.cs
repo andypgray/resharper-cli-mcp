@@ -17,7 +17,9 @@ internal sealed record SolutionFilterPlan(string Path, string Content, int Proje
 internal enum SolutionWideCause
 {
     /// <summary>
-    ///     Nothing in <c>files</c>: the filter is switched off.
+    ///     Nothing in <c>files</c>: the filter is switched off, or the path of the solution's directory holds
+    ///     <c>;</c>, which an include pattern through a filter cannot carry, a wildcard character, which one would
+    ///     carry as a wildcard, or, off Windows, a backslash, which one would carry as a slash.
     /// </summary>
     Standing,
 
@@ -33,8 +35,9 @@ internal enum SolutionWideCause
     Wildcard,
 
     /// <summary>
-    ///     One named file with no single provable project, which a call without it does without, in a solution read
-    ///     in full. The first such file is the one named, so a call without it can meet another.
+    ///     One named file with no single provable project, or, off Windows, with a backslash in its path, which a
+    ///     call without it does without, in a solution read in full. The first such file is the one named, so a call
+    ///     without it can meet another.
     /// </summary>
     File,
 
@@ -114,9 +117,10 @@ internal sealed class CleanupFilter(string rootDirectory, bool enabled, ILogger<
     ///     Decides whether a cleanup of <paramref name="files" /> runs through a filter, and logs the decision.
     /// </summary>
     /// <remarks>
-    ///     <paramref name="files" /> has already been validated, so every entry that is not a wildcard names a file
-    ///     that exists. Every reason to run solution-wide is one where a filter could leave out a project the files
-    ///     need, or would load every project anyway.
+    ///     <paramref name="files" /> has already been validated, so every entry that
+    ///     <see cref="FilePathList.IsWildcard" /> does not take for a wildcard names a file that exists. Every
+    ///     reason to run solution-wide is one where a filter could leave out a project the files need, would load
+    ///     every project anyway, or could not name the files to <c>jb</c>.
     /// </remarks>
     public CleanupScope Decide(ResolvedConfig config, IReadOnlyList<string> files)
     {
@@ -130,7 +134,7 @@ internal sealed class CleanupFilter(string rootDirectory, bool enabled, ILogger<
                 filter.SolutionProjectCount,
                 filter.Path);
         else if (scope.Cause == SolutionWideCause.SolutionFilter)
-            logger.LogInformation("Cleanup of {SolutionPath} loads every project that solution filter selects", config.SolutionPath);
+            logger.LogInformation("Cleanup of {SolutionPath} loads every project that solution filter selects", config.TargetPath);
         else
             logger.LogInformation(
                 "Cleanup of {SolutionPath} loads the whole solution: {Reason}",
@@ -142,15 +146,39 @@ internal sealed class CleanupFilter(string rootDirectory, bool enabled, ILogger<
 
     private CleanupScope Plan(ResolvedConfig config, IReadOnlyList<string> files)
     {
-        if (SolutionFilterFile.IsFilter(config.SolutionPath))
+        if (config.SolutionFilterPath is not null)
             return CleanupScope.SolutionWide("the solution is already a solution filter", SolutionWideCause.SolutionFilter);
 
         if (!enabled) return CleanupScope.SolutionWide($"{EnableVariable} is off", SolutionWideCause.Standing);
 
+        // Through a filter a file reaches jb by its whole path, so a ";" in the solution directory's path would
+        // be in the include pattern of each file below it, and jb reads it as the separator between patterns.
+        if (config.SolutionDirectory.Contains(';'))
+            return CleanupScope.SolutionWide(
+                "the solution's directory has \";\" in its path, which jb reads as the separator between include patterns",
+                SolutionWideCause.Standing);
+
+        // The same whole path carries a wildcard character of the directory's path into the pattern of each
+        // file below it, where jb could match a file the call did not name.
+        if (FilePathList.HoldsWildcard(config.SolutionDirectory))
+        {
+            const string reason =
+                "the solution's directory has \"*\", \"?\" or \"[\" in its path, each of which this server counts as a wildcard in an include pattern";
+            return CleanupScope.SolutionWide(reason, SolutionWideCause.Standing);
+        }
+
+        // The same whole path reaches jb with each backslash written as a slash, which off Windows turns one name
+        // of the directory's path into two.
+        if (FilePathList.WholePathTurnsABackslash(config.SolutionDirectory, Path.DirectorySeparatorChar))
+            return CleanupScope.SolutionWide(
+                "the solution's directory has \"\\\" in its path, which would reach jb as \"/\" in an include pattern",
+                SolutionWideCause.Standing);
+
         ModelReading<IReadOnlyList<SolutionProject>> solution = SolutionModel.ReadProjects(config.SolutionPath);
         ProjectReadings readings = new(config.SolutionDirectory);
 
-        string? wildcard = files.FirstOrDefault(FilePathList.IsPattern);
+        // The question validation asked of each entry.
+        string? wildcard = files.FirstOrDefault(entry => FilePathList.IsWildcard(entry, config.SolutionDirectory));
         if (wildcard is not null)
             return CausedByAnEntry($"\"{wildcard}\" is a wildcard, which only jb can expand", SolutionWideCause.Wildcard, solution, readings);
 
@@ -163,6 +191,13 @@ internal sealed class CleanupFilter(string rootDirectory, bool enabled, ILogger<
         foreach (string entry in files)
         {
             string file = FilePathList.Resolve(entry, config.SolutionDirectory);
+            if (FilePathList.WholePathTurnsABackslash(file, Path.DirectorySeparatorChar))
+                return CausedByAnEntry(
+                    $"\"{entry}\": its path has a \"\\\", which would reach jb as \"/\" in the pattern a filter needs",
+                    SolutionWideCause.File,
+                    solution,
+                    readings);
+
             ModelReading<SolutionProject> owner = OwnerOf(file, byDirectory);
             if (owner.Value is not null) owner = CompileOwnership.Prove(solution.Value, owner.Value, file, readings);
             if (owner.Value is null) return CausedByAnEntry($"\"{entry}\": {owner.Declined}", SolutionWideCause.File, solution, readings);

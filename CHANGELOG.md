@@ -141,11 +141,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   filter. `High` lists the first twelve line entries of a group and counts the rest, a response is rendered
   at the first level that fits the output budget, and `false`, `0`, `no` and `disabled` turn each switch off
   as `off` does.
+- A solution filter (`.slnf`) passed as `solutionPath` or `JB_SOLUTION_PATH` shares the cache of the solution
+  it names. The server filed its queue lock and cache records under the filter's own path while `jb` opened
+  the solution's cache, so a run through the filter did not queue with a run against the solution and the two
+  could fork the cache, the cache state read `cold` over a warm cache, and `resharper_reset_cache` given the
+  filter dropped nothing. Both now use the solution's lock and records, and a reset given the filter drops
+  the solution's cache. A run through a filter loads some of the projects, so it marks the cache warm only
+  where it already was, as a cleanup through the server's own filter does; with `JB_SOLUTION_PATH` naming a
+  filter, the pre-warm over a cache not yet marked therefore runs at each server start until a run against
+  the solution itself succeeds (`RESHARPER_MCP_PREWARM=off` stops it), and the log says `Partial` for such a
+  pass in place of `Warmed`. A filter edited to name another
+  solution while its call waits in the queue fails that call, which a retry cures. A `files` entry outside the
+  directory of such a filter was passed to `jb` as a `../` path, which `jb` does not match through a filter, so
+  the call failed as if the file were in no project. `resharper_inspect` passes it by its whole path, a pattern
+  that also matches any other loaded file whose path ends the same way, and `resharper_cleanup` fails the call
+  before `jb` runs, naming the files and the solution to pass instead. Through such a filter both tools also
+  refuse an entry with a `..` after a wildcard, and a file with `;` in its name, which `jb` would read as two
+  patterns.
+- `resharper_cleanup` and `resharper_inspect` refuse a `files` entry that `jb` could not take as one pattern.
+  `jb` reads `;` as the separator between `--include` patterns, and an entry that names a file on disk is
+  passed whole, so a file named `A.cs;B.cs` reached `jb` as the `--include` a request for `A.cs` and `B.cs`
+  sends: a cleanup of it asked `jb` to rewrite those two files, and the result reported on the one named. An
+  entry holding a NUL character could be handed to process creation unchecked. Both calls fail before the
+  inspection or the cleanup starts, and the error names the entry. Joined paths that name no such file are
+  split as before, except absolute ones below a directory with `;` or `,` in its name, which the entry on such
+  directories covers. An entry of nothing but separators that holds `;` is refused the same way. The
+  `--include` argument is checked again where it is built, so a pattern that holds `;` for any other reason
+  fails the call before `jb` runs.
+- The server writes no solution filter for a cleanup of a solution whose directory has `;` in its path.
+  Through that filter a file reaches `jb` by its whole path, and `jb` reads `;` as the separator between
+  `--include` patterns, so it was given two patterns for one file. Such a cleanup loads the whole solution,
+  as it does with `RESHARPER_MCP_CLEANUP_FILTER` off, and names each file relative to the solution's
+  directory. The log, and the timeout message of a cleanup stopped on a cold cache, give that reason. A
+  cleanup with the filter already off, or of a solution that is itself a solution filter, runs and reports
+  as before.
+- The server writes no solution filter for a cleanup of a solution whose directory has `*`, `?` or `[` in its
+  path. Through that filter a file reaches `jb` by its whole path, and `jb` expands wildcards in an
+  `--include` pattern, so the pattern could match a file the call did not name. The server counts `[` as a
+  wildcard character there, as it does in a `files` entry. Such a cleanup loads the whole solution and names
+  each file relative to the solution's directory. The log, and the timeout message of a cleanup stopped on a
+  cold cache, give that reason, or the `;` where the path holds one as well. A cleanup with the filter already
+  off, or of a solution that is itself a solution filter, loads the same projects as before and gives the same
+  reason.
 - A report file written by `resharper_inspect` no longer lists a `files` entry that named no file as scope it
   covered. The response already leads with a note naming such entries, but the report's `Scope` line listed
   every entry, above `No issues found.` where the rest was clean. The `Scope` line lists the other entries,
   and a `Named no file before the run` line names the ones the server found no file for when it checked. A
   line break inside an entry is written as `{CR}` or `{LF}`, so an entry stays on its header line.
+- An absolute `files` entry is no longer split inside the name of a directory that holds `;` or `,`. An
+  entry is split at those characters unless it names a file on disk, so for a solution below such a
+  directory an absolute wildcard, or the absolute path of a file that does not exist, was cut in two inside
+  the directory's name: a cleanup failed naming the first piece as a missing file, and an inspection sent
+  `jb` the pieces as its patterns. Such an entry is kept whole. Unless it names a file on disk, both tools
+  refuse it by name, before the inspection or the cleanup starts, where its path relative to the solution's
+  directory still holds `;` or `,`, as that of several joined paths does, or may not name the same files, as
+  with a `..` after a wildcard, a shared directory spelt in another letter case on Windows or macOS, or a name
+  ending in a dot on Windows. Below such a directory, pass each path as an entry of its own. The `files`
+  descriptions of both tools name the exception.
+- An absolute `files` entry is checked as a file where the only `*`, `?` or `[` in it is not in the path `jb` is
+  given, as with a `[` in the name of the solution's own directory. Such an entry was taken for a wildcard, so
+  `resharper_cleanup` did not fail on one that named no file and could clean the other files of the call, and
+  `resharper_inspect` did not name it as missing.
+  `resharper_cleanup` also hashes such a file as it does any other it is given by name, so its result lists
+  the file as `changed`, `unchanged` or `status unknown` where it listed `(pattern, not hashed)`.
+- An absolute `files` entry is refused on a run against the solution where the path `jb` is given for it does
+  not say what the entry says. `jb` is given such an entry relative to the solution's directory, and working
+  that path out resolves the entry: `<solution directory>/Missing*/../**/*.cs` reached `jb` as `**/*.cs`, so a
+  cleanup could rewrite every C# file the solution loads, and off Windows a file named `src\A.cs` reached it as
+  `src/A.cs`, which is another file. Both tools refuse an absolute entry whose relative path holds a backslash
+  off Windows, and one whose relative path still holds a wildcard where the entry has a `..` after a wildcard
+  or would lose text after its first wildcard, as a name ending in a dot does on Windows. The call fails before
+  the inspection or the cleanup starts, and the error names the entry and the path. A relative entry is passed
+  as it is written, and an entry whose relative path holds no wildcard is still checked as the file it names.
+  Both tools already refused such an entry through a solution filter.
+- Off Windows, the server no longer writes a solution filter of its own for a cleanup of a file whose path
+  holds a backslash. Through that filter a file reaches `jb` by its whole path with each `\` written as `/`.
+  Off Windows a `\` is part of a name, so that pattern named another path: the cleanup missed the named file,
+  or rewrote one at the other path where the solution loads one. A cleanup that names such a file by a
+  relative path, or whose solution is in a directory with a `\` in its path, now loads the whole solution
+  instead, at the cost of loading every project. An absolute entry whose path relative to the solution holds
+  a `\` is refused, as above. A cleanup through a solution filter passed as the solution still loads the
+  projects that filter selects.
+- An absolute `files` entry that spells a directory it shares with the solution in another letter case is
+  checked against the disk. On Windows and macOS the path `jb` is given is worked out without regard to case,
+  and a directory there can keep `Team` and `team` apart: one marked case-sensitive on Windows, or any on a
+  case-sensitive macOS volume. For a solution in `Team`, the absolute path of `team/A.cs` reached `jb` as
+  `A.cs`, so a cleanup rewrote `Team/A.cs` and reported the named file unchanged, and an inspection reported on
+  the wrong file. For each directory spelt differently, the server lists the directory above it and looks for
+  a directory under both spellings. Where the listing holds one name that matches without regard to case or
+  Unicode normalization and both spellings find a directory, they are one directory and the call runs as
+  before. That is the case in a directory that is not case-sensitive, unless it holds the name in two
+  normalization forms, as a Windows directory can. Otherwise the call fails before the inspection or the
+  cleanup starts, and the error names the directory to respell. In .NET's invariant globalization mode the
+  server cannot compare normalization forms, so the call also fails where the listing holds another name and
+  that name or the directory's own is not ASCII. A solution filter passed as the solution is held to the
+  same check for an entry at or below its directory.
 - The cleanup filter reads a project's files closer to the way MSBuild does. Each of these differences could
   leave a referenced project out of the filter, to be resolved from build output that a stale build makes
   wrong, or use the filter for a file a second project compiles, and nothing said so. An `Import` that lists

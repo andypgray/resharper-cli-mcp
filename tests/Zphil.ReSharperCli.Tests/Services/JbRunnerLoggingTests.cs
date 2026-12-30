@@ -314,6 +314,23 @@ public sealed class JbRunnerLoggingTests : IDisposable
         ShouldHaveSingleStartingLine().Property("RunKind").ShouldBe("speculative");
     }
 
+    [Fact]
+    public async Task TryRunAsync_ThroughACallersFilterOverAColdCache_QuotesNoRunCostOnItsRunLine()
+    {
+        // The plain pass first, as the control: a cold figure on record is quoted where the run is comparable.
+        string solution = _environment.CreateCheckout("App.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
+        JbCostRecord.Stamp(solution, _cacheHome, "inspectcode", JbCostBand.Cold, TimeSpan.FromSeconds(497), NullLogger.Instance);
+        StubExit(0);
+
+        await Runner().TryRunAsync(Configs.Bare(solution, _cacheHome), ["inspectcode", solution], Ct);
+        await Runner().TryRunAsync(Configs.With(solution, _cacheHome, solutionFilterPath: filter), ["inspectcode", filter], Ct);
+
+        _logs.WithProperty("CacheState")
+            .Select(entry => entry.Property("CacheState"))
+            .ShouldBe(new object?[] { "cold (none on disk; the last cold run took 8 minutes 17 seconds)", "cold (none on disk)" });
+    }
+
     /// <summary>
     ///     Asserts that exactly one opening line was written, identified by the property only it carries, and
     ///     returns it.

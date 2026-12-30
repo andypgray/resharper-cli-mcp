@@ -51,8 +51,19 @@ internal sealed record WarmMarkerContent(string? GenerationName, string? JbVersi
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Every successful <c>jb</c> run stamps it, so its existence alone distinguishes a cache some run
-///         produced from the part-built remnant of one that never finished.
+///         A successful <c>jb</c> run that analysed the whole solution stamps it, and a run through a solution
+///         filter stamps it only over a cache already warm, so a marker is read as the record that a
+///         whole-solution run against this solution's cache succeeded. It does not prove one: an older build of
+///         this server, 1.9.0 included, stamps it after a successful run through a filter whatever the cache
+///         held, and a run through a filter by this build can renew that marker. A cache with none has no
+///         whole-solution run on record, whether or not one finished: the remnant of a killed run or of a run
+///         through a solution filter, or the work of a run whose stamp failed or that this server did not start.
+///     </para>
+///     <para>
+///         The record is about the solution's cache, not about each directory on disk. A marker that outlived
+///         the generations it was stamped for, as after they are deleted by hand, stands beside whatever is
+///         built or copied in their place before any run against that has succeeded. A marker whose
+///         generation name a run through a solution filter withdrew stands beside what that run built in part.
 ///     </para>
 ///     <para>
 ///         Every failure is swallowed at <c>Debug</c> and reads as the answer that can only cost work: a

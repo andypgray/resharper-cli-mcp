@@ -4,9 +4,10 @@ namespace Zphil.ReSharperCli.Execution;
 ///     Represents one ReSharper cache generation directory under a cache home.
 /// </summary>
 /// <param name="Hash">
-///     The digits <c>jb</c> derives from the solution's path and nothing else, so the hash is identity:
-///     directories sharing it are generations of one solution, and two values under one solution file name
-///     are two different solutions.
+///     The digits <c>jb</c> derives from the solution's path, its ASCII letters lower-cased, and nothing else.
+///     Directories sharing it under one solution file name are generations of one solution path as <c>jb</c>
+///     hashes it, and two values under one name are two different paths. Two paths can share both, which
+///     <see cref="JbCacheGenerations.NameComparison" /> describes.
 /// </param>
 /// <param name="FullPath">The directory's absolute path.</param>
 internal sealed record JbCacheGeneration(string Hash, string FullPath)
@@ -49,8 +50,8 @@ internal static class JbCacheGenerations
     ///     <para>
     ///         The operating system stands in for the cache home's filesystem, which is what decides the
     ///         answer. The proxy is right on NTFS and on ext4, and wrong in both directions elsewhere: macOS's
-    ///         default APFS volume is case-insensitive and gets <see cref="StringComparison.Ordinal" />, while a
-    ///         Windows directory marked with <c>setCaseSensitiveInfo</c> and a case-insensitive Linux mount get
+    ///         default APFS volume and a case-insensitive Linux mount get <see cref="StringComparison.Ordinal" />,
+    ///         while a Windows directory marked with <c>setCaseSensitiveInfo</c> gets
     ///         <see cref="StringComparison.OrdinalIgnoreCase" />.
     ///     </para>
     ///     <para>
@@ -69,6 +70,23 @@ internal static class JbCacheGenerations
     ///         same switch, so the second spelling derives a second key, and two sessions each holding a lock
     ///         over one generation fork it.
     ///     </para>
+    ///     <para>
+    ///         Two keys can cover one generation in other ways. Two live checkouts whose solution files have one
+    ///         name share a generation where their paths differ only in the case of ASCII letters, off Windows on
+    ///         a case-sensitive filesystem (on Windows <see cref="JbSidecar" /> folds case, so such paths share a
+    ///         key too). On any system they share one where the 32-bit hashes of their paths collide, as
+    ///         <c>pr-42</c> does with <c>pr-2p</c> and <c>v1</c> with <c>to</c> as one directory name in otherwise
+    ///         equal paths. One checkout has two keys where its cache home is reached under two paths that
+    ///         <see cref="JbSidecar" /> does not fold to one, as through a link.
+    ///     </para>
+    ///     <para>
+    ///         The keys are then independent over one directory: runs from two server processes can overlap and
+    ///         fork it, a reset of one path deletes the generation both use, a reset recorded through one
+    ///         spelling of the cache home is not seen through the other, seeding under one key can replace the
+    ///         generation the other marked warm, and the reclaim sweep can delete a gone path's generation
+    ///         while a colliding live path uses it (<see cref="GoneCheckoutProof" /> protects a case variant).
+    ///         Each costs a run that is cold or seeded where it could have been warm.
+    ///     </para>
     /// </remarks>
     internal static StringComparison NameComparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -78,9 +96,11 @@ internal static class JbCacheGenerations
     ///     <paramref name="solutionName" /> (no extension), ordered by name.
     /// </summary>
     /// <remarks>
-    ///     A cache home that does not exist yet holds nothing; any other enumeration failure is the caller's to
-    ///     report, because a caller that is about to delete these must not mistake "could not look" for
-    ///     "nothing there".
+    ///     A cache home that does not exist yet holds nothing, and so does a path that names a file or one this
+    ///     process cannot examine, such as a path below a directory it may not enter:
+    ///     <see cref="Directory.Exists(string)" /> answers false for each and gives no reason. A failure to
+    ///     enumerate a directory it does find is the caller's to report, because a caller that is about to
+    ///     delete these must not mistake "could not look" for "nothing there".
     /// </remarks>
     internal static List<JbCacheGeneration> Find(string cacheHome, string solutionName)
     {

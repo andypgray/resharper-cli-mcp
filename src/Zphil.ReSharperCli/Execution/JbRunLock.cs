@@ -35,7 +35,13 @@ namespace Zphil.ReSharperCli.Execution;
 ///     </para>
 ///     <para>
 ///         The lock is an optimisation, never a dependency: anything that goes wrong other than contention
-///         degrades to a weaker lock, or none, and lets the run proceed. The speculative entry points,
+///         degrades to a weaker lock, or none, and lets the caller proceed. A lock file that will not open for
+///         a reason <see cref="IsContention" /> cannot tell from a holder counts as contention, so a lasting
+///         fault of that kind ends the wait in an error. The rule covers whatever is done under
+///         a lease from <see cref="AcquireAsync" />, a cache reset and the write of a cleanup's solution filter
+///         as much as a run: a reset refused for want of a lock file would be refused in the cache home it
+///         exists to repair. While the lock is degraded, two server processes cleaning up one solution can
+///         therefore overwrite each other's filter before <c>jb</c> reads it. The speculative entry points,
 ///         <see cref="TryAcquire" /> and <see cref="TryAcquireByKeyAsync" />, invert that rule, for the reason
 ///         given on <see cref="TryAcquire" />.
 ///     </para>

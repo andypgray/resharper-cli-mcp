@@ -50,8 +50,9 @@ Resolved in this order:
 3. a single `.sln` or `.slnx` in the working directory — **top level only, no parent walk**.
 
 Levels 1 and 2 are assertions, not hints: a path that does not exist is an error, never a fall-through to
-the next level. Levels 1 and 2 also take a solution filter (`.slnf`), and the settings come from the solution
-its `solution.path` names; discovery at level 3 never picks a filter. Level 3 fails when the directory holds zero or several solution files, and the error names
+the next level. Levels 1 and 2 also take a solution filter (`.slnf`): `jb` loads the projects the filter
+lists, and the settings and the cache are those of the solution its `solution.path` names (see "A solution
+filter you pass" below); discovery at level 3 never picks a filter. Level 3 fails when the directory holds zero or several solution files, and the error names
 `JB_SOLUTION_PATH`. So a solution one directory below the server's working directory, or a directory
 holding two `.sln` files, needs one of the first two levers — discovery will not find it on its own.
 
@@ -91,9 +92,16 @@ queue is shared by every client running this server, since it is the cache that 
 server process — but it reaches no further than that, and a `jb` you start yourself is outside it. See
 *Running `jb` yourself, beside this server* below.
 
+The queue, and every record the server keeps beside a cache, is filed under the solution's path and the
+cache home's path as they are spelt, with case folded on Windows only. So name a shared cache home by one
+path in every session. Reached through a link or a junction under a second name, one directory gets two
+queues over one cache: two runs can overlap and fork it, a reset made under one name is not seen under the
+other, and a cache marked warm under one name can be replaced by seeding under the other. Set
+`JB_CACHE_HOME` to the same string in every session, or leave it unset in all of them.
+
 **And this server runs one `jb` at a time, whatever the solutions.** A run is a whole-solution, multi-core
 analysis however narrow the report is, so two of them share the machine rather than the work — the cache
-lock cannot see that, because two solutions are two cache generations and it lets both through. Measured on
+lock cannot see that, because it queues by solution path and lets both through. Measured on
 one machine on 2026-09-04: four cleanups issued a second apart against four solutions ran 367, 413, 476 and
 616 seconds, where three of them were one-file cleanups that take 24 to 50 seconds alone and the slowest
 crossed the 600-second default cap. In sequence, every one would have finished sooner. Calls are admitted in
@@ -115,8 +123,8 @@ server's own other run, then the wait for another run on the same cache, then th
 Where the same tool has already finished a cold or seeded run of this solution, that clause names what it
 cost — `cold (none on disk; the last cold run took 8 minutes 17 seconds)` — which is the other half of telling
 a slow run from a stuck one. An inspection is compared only with inspections and a cleanup only with
-cleanups, and a cleanup through a solution filter quotes and records nothing, because the projects it loads
-change from call to call. A warm run quotes nothing: measured over 31 warm runs on two solutions, the last
+cleanups, and a run through a solution filter quotes and records nothing, because it loads some of the
+solution's projects and is no measure of a run that loads them all. A warm run quotes nothing: measured over 31 warm runs on two solutions, the last
 warm run's duration predicted the next one's within a factor of two 9 times, because what a warm run costs
 is set by how much source changed since the last one and nothing here observes that. Cold and seeded keep
 their figure, where the claim is minutes against seconds and either answer tells you whether to wait. A
@@ -240,6 +248,13 @@ project that filter selects, whatever `files` names and whatever `RESHARPER_MCP_
 Otherwise, a cleanup loads the whole solution when:
 
 - `RESHARPER_MCP_CLEANUP_FILTER` is `off`,
+- the path of the solution's directory holds `;`: through a filter a file reaches `jb` by its whole path,
+  and `jb` reads `;` as the separator between `--include` patterns,
+- the path of the solution's directory holds `*`, `?` or `[`, which the server counts as wildcard
+  characters: through a filter a file reaches `jb` by its whole path, and the pattern could match a file the
+  call did not name,
+- off Windows, the path of the solution's directory or of a named file holds `\`: through a filter a file
+  reaches `jb` by its whole path with each `\` written as `/`, which there is another path,
 - any `files` entry is a wildcard,
 - a file has no owning project, or its nearest project directory holds more than one,
 - a file is not a `.cs` file under a `.csproj` or a `.vb` file under a `.vbproj`: a project's default
@@ -307,7 +322,8 @@ With `RESHARPER_MCP_LOG_LEVEL=Information`, the log records each decision: the f
 solution's projects it loads, or the reason the cleanup loaded the whole solution. A cleanup that loaded the
 whole solution on a cold cache and was stopped at the cap names that reason in its timeout message. Where the
 reason is a wildcard entry, one file, or files whose projects reach every project, the message also says what a
-narrower call can load. Where it is the off switch, the message says that scoping the next call will not help.
+narrower call can load. Where it is the off switch, or a `;`, `*`, `?` or `[` in the path of the solution's
+directory, the message says that scoping the next call will not help.
 Where the solution or any of its projects could not be read in full, the message names the reason and says
 nothing about scoping, even when the reason is a wildcard entry or one file, since a narrower call can meet the
 same obstacle. For a `.slnf` solution, the log says that the cleanup loaded every project the filter selects,
@@ -381,6 +397,27 @@ One case it still cannot help, because the decision is made at connect time: a s
 the cache is fresh, sits idle for hours, and only then makes its first call. The pass ran at connect, found
 a recent successful run, and correctly skipped; by the time the call arrives the tree has moved on and the
 call pays the cold cost anyway. Raising `RESHARPER_MCP_TIMEOUT_SECS` is the answer there.
+
+**A solution filter you pass.** With `solutionPath` or `JB_SOLUTION_PATH` naming a `.slnf`, `jb` is run
+against the filter and loads the projects it lists. A relative `files` entry resolves against the filter's
+own directory. One that leaves it through `..` and comes back is passed as the path below it, and counts as
+outside where it spells the directory in another case. Both tools refuse an entry with a `..` after a
+wildcard, and a file with `;` in its name, which `jb` would read as two patterns. `jb` matches no `../` path
+through a filter, so a
+file outside that directory is handled by tool: `resharper_inspect` passes it as `**/` followed by its whole path, a pattern that also matches any
+other loaded file whose path ends the same way, and `resharper_cleanup` refuses it, because it would rewrite
+whatever matched. To clean such a file, pass the solution itself. The cache is that of the solution the
+filter names: a run through the filter queues behind any other run against that solution, and
+`resharper_reset_cache` given the filter drops that solution's cache. A filter that is no longer on disk
+cannot be followed, so reclaim the cache by passing the solution's own path.
+
+A run through a filter loads some of the solution's projects, so the server treats it as it treats a cleanup
+through its own filter (see "What a cleanup loads"): the run does not make the cache warm, it quotes and
+records no run cost, and it counts towards skipping the pre-warm only where it found the cache warm. With
+`JB_SOLUTION_PATH` naming a filter, the pre-warm runs through the filter too. Over a cache that no run
+against the solution itself has marked, it leaves the cache unmarked, so each server start pre-warms again
+until an inspection or a solution-wide cleanup of the solution itself succeeds. The log says `Partial` for such
+a pass, and `Warmed` for one that leaves the cache warm. Set `RESHARPER_MCP_PREWARM=off` to stop it.
 
 ### Worktrees, clones, and copies of one repository
 
@@ -475,6 +512,18 @@ and is left alone, but between two machines of one operating system, a path whos
 here and which does not is read as gone: its cache is deleted, and that machine's next run against it starts
 cold or seeded. Give each machine its own `JB_CACHE_HOME`, or set `RESHARPER_MCP_CACHE_RECLAIM=off` on the
 ones that share.
+
+**Another limit: two solution paths that share one cache.** `jb` names a cache from the solution's file
+name and a 32-bit hash of its path, with the letters `A` to `Z` lower-cased. So two checkouts of a solution
+with one file name can be given one cache: on Linux or macOS with a case-sensitive filesystem, paths that
+differ only in the case of those letters, and on any system, paths whose hashes collide, which short
+directory names can (as one directory in otherwise equal paths, `pr-42` and `pr-2p` hash alike, as do `v1`
+and `to`). The server queues and keeps its records by path, so runs against the two paths do not wait for
+each other and two at once fork the cache, a reset of one path drops the cache both use, and seeding for
+one can replace the cache the other marked warm. The sweep protects a case variant, as the list above says.
+It does not protect a collision: when one of two colliding checkouts is deleted, its cache is reclaimed
+although the other still uses it. Each of these costs a run that starts cold or seeded; no source file is
+involved. Rename one of the directories, or give each checkout its own `JB_CACHE_HOME`.
 
 **What the sweep leaves, `resharper_reset_cache` still reclaims.** The sweep knows a path only through a
 marker, so a generation no run ever marked, and one whose marker records no path, are never its to
@@ -581,11 +630,12 @@ analysis it was never going to contend with. That cold rebuild costs minutes and
 solution, so the call after a reset is the one most worth expecting to be slow — and the one most worth
 raising `RESHARPER_MCP_TIMEOUT_SECS` for ahead of time.
 
-It deletes only what provably belongs to this solution. `jb` names a generation directory with a hash of the
-solution's **full path**, which this server reproduces, so a cache home shared by two checkouts of one
-repository — or by two unrelated solutions with the same file name — is ordinary rather than an obstacle: the
-generations carrying another path's hash are named in the report and left where they are, and a hash matching
-nothing deletes nothing at all. The solution file itself need not still be there, which is what lets the same
+It deletes only the generations named for this solution. `jb` names a generation directory with the
+solution's file name and a hash of its **full path**, which this server reproduces, so a cache home shared by
+two checkouts of one repository — or by two unrelated solutions with the same file name — is ordinary rather
+than an obstacle: the generations carrying another hash are named in the report and left where they are, and a
+hash matching nothing deletes nothing at all. Two paths that hash alike are the exception: they share one
+cache, and a reset of either drops it for both. The solution file itself need not still be there, which is what lets the same
 call reclaim the cache a deleted checkout left behind.
 
 The stale index originates in the ReSharper CLI's incremental invalidation, not in this wrapper, so

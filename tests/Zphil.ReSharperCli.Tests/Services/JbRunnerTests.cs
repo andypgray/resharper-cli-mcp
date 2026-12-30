@@ -127,15 +127,25 @@ public sealed class JbRunnerTests : IDisposable
     [Fact]
     public void IncludeArgument_AbsolutePathUnderTheSolution_ReachesJbRelative()
     {
-        // jb's --include takes relative paths only, so an absolute one matches nothing: cleanupcode
+        // jb's --include matches no absolute path on the solution's own volume: given one, cleanupcode
         // exits 3 with "No items were found to cleanup", and an inspect can come back as "No issues found."
         // rather than as any kind of failure.
         string solutionDirectory = Path.GetFullPath("/sln");
         string absolute = Path.Combine(solutionDirectory, "src", "A.cs");
 
-        string include = JbRunner.IncludeArgument([absolute], solutionDirectory);
+        string include = JbRunner.IncludeArgument([absolute], solutionDirectory, false);
 
         include.ShouldBe("--include=src/A.cs");
+    }
+
+    [Fact]
+    public void IncludeArgument_APatternHoldingASemicolon_IsRefusedByName()
+    {
+        // The spelling a whole path under a directory with ";" in its name takes, which no check of the entry as
+        // the caller wrote it can see.
+        Should.Throw<UserErrorException>(() => JbRunner.IncludeArgument(["src/A.cs", "**/w;x/repo/B.cs"])).Message.ShouldBe(
+            "The --include pattern \"**/w;x/repo/B.cs\" holds \";\", which jb reads as the separator between include "
+            + "patterns, so it cannot reach jb as one pattern. No jb run was started.");
     }
 
     [Fact]
@@ -574,6 +584,128 @@ public sealed class JbRunnerTests : IDisposable
 
         logs.Warnings.ShouldHaveSingleItem("a filtered clean exit leaving no recognised generation warns once")
             .Message.ShouldContain("left no cache generation directory matching its computed hash");
+    }
+
+    [Theory]
+    [InlineData("inspectcode")]
+    [InlineData(CleanupService.Subcommand)]
+    public async Task RunAsync_ThroughACallersFilterOverAColdCache_StampsNoMarkerAndKeepsTheReset(string subcommand)
+    {
+        // A caller's filter loads some of the solution's projects, whichever tool runs through it, so a clean
+        // exit is not the whole-solution run a marker vouches for or a reset asked for.
+        ResolvedConfig config = ConfigThroughACallersFilter();
+        JbColdTombstone.Write(config.SolutionPath, config.CacheHome, NullLogger.Instance);
+        StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(config.CacheHome, config.SolutionPath));
+
+        await _runner.RunAsync(config, [subcommand, config.TargetPath], Ct);
+
+        Directory.Exists(CacheHomes.GenerationPathFor(config.CacheHome, config.SolutionPath)).ShouldBeTrue();
+        JbWarmMarker.Exists(config.SolutionPath, config.CacheHome, NullLogger.Instance).ShouldBeFalse();
+        JbColdTombstone.Exists(config.SolutionPath, config.CacheHome, NullLogger.Instance).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_ThroughACallersFilterOverAWarmCache_KeepsTheMarkerNamingItsGeneration()
+    {
+        ResolvedConfig config = ConfigThroughACallersFilter();
+        string generation = CacheHomes.PlantWarmDonor(config.CacheHome, config.SolutionPath);
+        StubExit(0, string.Empty);
+
+        await _runner.RunAsync(config, ["inspectcode", config.TargetPath], Ct);
+
+        ReadMarker(config).GenerationName.ShouldBe(Path.GetFileName(generation));
+    }
+
+    [Fact]
+    public async Task TryRunAsync_ThroughACallersFilterOverAColdCache_ReportsAPartialRunAndStampsNoMarker()
+    {
+        // With JB_SOLUTION_PATH naming a filter, the pre-warm runs through it as a call does.
+        ResolvedConfig config = ConfigThroughACallersFilter();
+        StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(config.CacheHome, config.SolutionPath));
+
+        SpeculativeRunOutcome result = await _runner.TryRunAsync(config, ["inspectcode", config.TargetPath], Ct);
+
+        result.ShouldBe(SpeculativeRunOutcome.Partial);
+        Directory.Exists(CacheHomes.GenerationPathFor(config.CacheHome, config.SolutionPath)).ShouldBeTrue();
+        JbWarmMarker.Exists(config.SolutionPath, config.CacheHome, NullLogger.Instance).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task TryRunAsync_ThroughACallersFilterOverAWarmCache_ReportsACompletedRun()
+    {
+        // The run leaves the warm cache as it found it, so a partial load is no reason to call it partial.
+        ResolvedConfig config = ConfigThroughACallersFilter();
+        CacheHomes.PlantWarmDonor(config.CacheHome, config.SolutionPath);
+        StubExit(0, string.Empty);
+
+        SpeculativeRunOutcome result = await _runner.TryRunAsync(config, ["inspectcode", config.TargetPath], Ct);
+
+        result.ShouldBe(SpeculativeRunOutcome.Completed);
+    }
+
+    [Fact]
+    public async Task RunAsync_ThroughACallersFilterThatHitsTheCapOverAColdCache_QuotesNoRunCostAndStillSaysScopingCannotHelp()
+    {
+        // The figure on record is a whole-solution run's, which a run over some of the projects is not
+        // comparable with. The filter's project list is fixed, so narrowing files cannot shorten the run.
+        ResolvedConfig config = ConfigThroughACallersFilter();
+        JbCostRecord.Stamp(config.SolutionPath, config.CacheHome, "inspectcode", JbCostBand.Cold, TimeSpan.FromSeconds(497), NullLogger.Instance);
+        StubTimeout();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(config, ["inspectcode", config.TargetPath], Ct));
+
+        exception.Message.ShouldContain(
+            "A run that long is almost always a cold ReSharper cache. Scoping the next call with `files` will not help");
+    }
+
+    [Fact]
+    public async Task RunAsync_CallersFilterNamingAnotherSolutionOnceTheLeaseIsHeld_RefusesNamingBoth()
+    {
+        // jb would open the second solution's cache under the first one's lease.
+        string leased = _environment.CreateCheckout("App.sln");
+        string named = _environment.CreateCheckout("Other.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), named);
+        ResolvedConfig config = Configs.With(leased, _config.CacheHome, solutionFilterPath: filter);
+        StubExit(0, string.Empty);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(config, ["inspectcode", filter], Ct));
+
+        exception.Message.ShouldBe(
+            $"The solution filter \"{filter}\" changed while this call waited: it named the solution "
+            + $"\"{leased}\" and names \"{named}\". Call again.");
+        await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Fact]
+    public async Task RunAsync_CallersFilterGoneOnceTheLeaseIsHeld_RefusesWithTheFiltersOwnError()
+    {
+        string filter = Path.Combine(_environment.CreateTempDirectory(), "Gone.slnf");
+        ResolvedConfig config = Configs.With(_environment.CreateCheckout("App.sln"), _config.CacheHome, solutionFilterPath: filter);
+        StubExit(0, string.Empty);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(config, ["inspectcode", filter], Ct));
+
+        exception.Message.ShouldStartWith($"The solution filter \"{filter}\" could not be read");
+        await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TryRunAsync_CallersFilterThatNoLongerNamesTheSolution_SkipsWithoutRunningJb(bool namesAnother)
+    {
+        // The other row's filter is gone.
+        string directory = _environment.CreateTempDirectory();
+        string filter = namesAnother
+            ? SolutionFiles.PlantFilter(directory, _environment.CreateCheckout("Other.sln"))
+            : Path.Combine(directory, "Gone.slnf");
+        ResolvedConfig config = Configs.With(_environment.CreateCheckout("App.sln"), _config.CacheHome, solutionFilterPath: filter);
+        StubExit(0, string.Empty);
+
+        SpeculativeRunOutcome result = await _runner.TryRunAsync(config, ["inspectcode", filter], Ct);
+
+        result.ShouldBe(SpeculativeRunOutcome.NotStarted);
+        await _processRunner.DidNotReceive().AnyRun();
     }
 
     [Fact]
@@ -1176,6 +1308,18 @@ public sealed class JbRunnerTests : IDisposable
     {
         string markerPath = JbWarmMarker.PathFor(config.SolutionPath, config.CacheHome);
         return JbWarmMarker.TryReadMarker(markerPath, config.CacheHome, NullLogger.Instance);
+    }
+
+    /// <summary>
+    ///     Returns a config on a solution that exists, run through a caller's filter in another directory that
+    ///     names it.
+    /// </summary>
+    /// <remarks>The run reads the filter once it holds the lease, so both files are real.</remarks>
+    private ResolvedConfig ConfigThroughACallersFilter()
+    {
+        string solution = _environment.CreateCheckout("App.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
+        return Configs.With(solution, _config.CacheHome, solutionFilterPath: filter);
     }
 
     /// <summary>Returns a filter of one project of two, to be written under <paramref name="directory" />.</summary>

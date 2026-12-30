@@ -33,6 +33,10 @@ public sealed class CacheResetFormatterTests
         "To reclaim the cache of a checkout that has been deleted, call this tool again with solutionPath "
         + "set to the path it had.";
 
+    private const string GoneFilterHint =
+        "A solution filter that no longer exists cannot be followed to its solution, and a cache is filed "
+        + "under the solution: call this tool again with solutionPath set to the solution the filter named.";
+
     private static readonly LeftAloneGeneration LiveNeighbour = new(
         "_App.999.00", LeftAloneAttribution.CheckoutPresent, "/repo2/App.sln");
 
@@ -76,6 +80,63 @@ public sealed class CacheResetFormatterTests
         string result = CacheResetFormatter.Format(outcome);
 
         result.ShouldBe(NothingFoundForARemovedCheckout);
+    }
+
+    [Fact]
+    public void Format_NothingCachedForASolutionFilterThatIsGone_SaysToPassTheSolution()
+    {
+        // The cache is filed under the solution the filter named, which the missing file cannot say, so
+        // "nothing to drop" alone would read as a clean cache.
+        CacheResetOutcome outcome = new("/repo/App.slnf", CacheHome, [], [], [], false);
+
+        string result = CacheResetFormatter.Format(outcome);
+
+        result.ShouldBe(
+            $"No ReSharper cache generation for \"/repo/App.slnf\" was found under \"{CacheHome}\". Nothing to drop. "
+            + GoneFilterHint);
+    }
+
+    [Fact]
+    public void Format_GenerationsDroppedForASolutionFilterThatIsGone_SaysToPassTheSolution()
+    {
+        // The dropped generation is filed under the filter's own path, so the cache of the solution the filter
+        // named is still there, and a report that closed on the drop would read as having dropped that cache.
+        CacheResetOutcome outcome = new("/repo/App.slnf", CacheHome, ["_App.123.00"], [], [], false);
+
+        string result = CacheResetFormatter.Format(outcome);
+
+        result.ShouldBe(
+            $"Dropped 1 ReSharper cache generation(s) for \"/repo/App.slnf\" under \"{CacheHome}\":\n"
+            + "  - _App.123.00\n"
+            + GoneFilterHint);
+    }
+
+    [Fact]
+    public void Format_NothingDeletedForASolutionFilterThatIsGone_SaysToPassTheSolutionToo()
+    {
+        CacheResetOutcome outcome = new(
+            "/repo/App.slnf", CacheHome, [], [], [new CacheResetFailure("_App.123.00", "The process cannot access the file.")], false);
+
+        string result = CacheResetFormatter.Format(outcome);
+
+        result.ShouldBe(
+            "Could not drop 1 generation(s):\n"
+            + "  - _App.123.00: The process cannot access the file.\n"
+            + "A generation that will not delete is usually one another jb still has open. Retry once it has "
+            + "finished; this tool is safe to run again.\n"
+            + GoneFilterHint);
+    }
+
+    [Fact]
+    public void Format_NothingCachedForASolutionFilterPathThatExists_SaysNothingOfFollowingIt()
+    {
+        CacheResetOutcome outcome = new("/repo/App.slnf", CacheHome, [], [], []);
+
+        string result = CacheResetFormatter.Format(outcome);
+
+        result.ShouldBe(
+            $"No ReSharper cache generation for \"/repo/App.slnf\" was found under \"{CacheHome}\". "
+            + "Nothing to drop, so the next inspect or cleanup builds the cache from cold anyway.");
     }
 
     [Fact]

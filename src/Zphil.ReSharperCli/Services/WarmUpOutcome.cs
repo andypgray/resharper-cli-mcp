@@ -40,9 +40,18 @@ internal enum WarmUpOutcome
     Warmed,
 
     /// <summary>
-    ///     The pass ran out the whole run cap and its <c>jb</c> was killed. No warm marker, so the next call
-    ///     is not treated as warm, but the generation is substantially further along than it was: the normal
-    ///     shape of a pre-warm on a large cold solution, and why it is not a <see cref="Skipped" />.
+    ///     The pre-warm ran <c>jb</c> to a clean exit through a solution filter, which loads some of the
+    ///     solution's projects, over a cache it did not find warm and leave unchanged. It stamps no warm
+    ///     marker, so the pass does not make the cache read as warm.
+    /// </summary>
+    Partial,
+
+    /// <summary>
+    ///     The pass ran out the whole run cap and its <c>jb</c> was killed. The run stamps no warm marker, so
+    ///     the next call is treated as warm only where a marker was already there, the case
+    ///     <see cref="SpeculativeRunOutcome.Capped" /> gives. On a large cold solution the generation is
+    ///     usually substantially further along than it was: the normal shape of a pre-warm there, and why it
+    ///     is not a <see cref="Skipped" />.
     /// </summary>
     Capped,
 

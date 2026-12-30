@@ -1,3 +1,5 @@
+using Zphil.ReSharperCli.Discovery;
+
 namespace Zphil.ReSharperCli.Tests.TestSupport;
 
 /// <summary>Plants the source, project and solution files a test's solution is made of.</summary>
@@ -48,6 +50,15 @@ internal static class SolutionFiles
         IEnumerable<string> entries = projects.Select(project => $"""  <Project Path="{project}" />""");
 
         return Plant(root, fileName, $"<Solution>\n{string.Join("\n", entries)}\n</Solution>\n");
+    }
+
+    /// <summary>
+    ///     Writes a solution filter called <paramref name="fileName" /> in <paramref name="directory" /> naming
+    ///     <paramref name="solutionPath" />, spelt as given, and no projects, and returns its path.
+    /// </summary>
+    public static string PlantFilter(string directory, string solutionPath, string fileName = "App.slnf")
+    {
+        return Plant(directory, fileName, SolutionFilterFile.Compose(solutionPath, []));
     }
 
     /// <summary>

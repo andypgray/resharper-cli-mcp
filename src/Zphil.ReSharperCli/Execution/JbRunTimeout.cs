@@ -15,7 +15,8 @@ namespace Zphil.ReSharperCli.Execution;
 ///         The default is sized for the run that approaches it, a cold whole-solution analysis.
 ///         <c>--include</c> does not make a cold run cheaper, because <c>jb</c> analyses every project it loads
 ///         and narrows only what it inspects, so an inspection has no scoping lever to reach for instead of this
-///         one. A cleanup through a solution filter loads only its files' projects, so fewer files can shorten it.
+///         one. A cleanup through the server's own solution filter loads only its files' projects and what those
+///         reference, directly or not, so fewer files can shorten it.
 ///     </para>
 /// </remarks>
 internal static class JbRunTimeout

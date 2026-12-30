@@ -376,6 +376,7 @@ internal sealed class CacheWarmer(
         {
             SpeculativeRunOutcome.NotStarted => WarmUpOutcome.Skipped,
             SpeculativeRunOutcome.Completed => WarmUpOutcome.Warmed,
+            SpeculativeRunOutcome.Partial => WarmUpOutcome.Partial,
             SpeculativeRunOutcome.Failed => WarmUpOutcome.Failed,
             SpeculativeRunOutcome.Capped => WarmUpOutcome.Capped,
             SpeculativeRunOutcome.StoodDown => WarmUpOutcome.Cancelled,

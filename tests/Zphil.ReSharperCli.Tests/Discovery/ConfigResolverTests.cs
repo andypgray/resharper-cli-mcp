@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -574,12 +573,15 @@ public sealed class ConfigResolverTests : IDisposable
         string adjacent = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Declaring("House: Keep Named Arguments"));
         string filterDirectory = _environment.CreateTempDirectory();
         string written = absoluteSolutionPath ? solution : Path.GetRelativePath(filterDirectory, solution);
-        string filter = PlantFilter(filterDirectory, written);
+        string filter = SolutionFiles.PlantFilter(filterDirectory, written);
 
         ResolvedConfig config = await _resolver.ResolveAsync(filter, Ct);
 
-        // The filter stays the solution jb is handed and the root files resolve against.
-        config.SolutionPath.ShouldBe(filter);
+        // The cache identity is the named solution's, while the filter stays what jb is handed and the root
+        // files resolve against.
+        config.SolutionPath.ShouldBe(solution);
+        config.SolutionFilterPath.ShouldBe(filter);
+        config.TargetPath.ShouldBe(filter);
         config.SolutionDirectory.ShouldBe(filterDirectory);
         config.SettingsPath.ShouldBe(adjacent);
         config.SettingsPathIsCustomLayer.ShouldBeFalse();
@@ -591,11 +593,46 @@ public sealed class ConfigResolverTests : IDisposable
     {
         string solution = _environment.PlantSolution("App.sln");
         DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, DotSettingsFixtures.Declaring("House: Keep Named Arguments"));
-        _environment.SetVariable("JB_SOLUTION_PATH", PlantFilter(_environment.CreateTempDirectory(), solution));
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
+        _environment.SetVariable("JB_SOLUTION_PATH", filter);
 
         ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
 
+        config.SolutionPath.ShouldBe(solution);
+        config.SolutionFilterPath.ShouldBe(filter);
+        config.TargetPath.ShouldBe(filter);
         config.CleanupProfile.ShouldBe("House: Keep Named Arguments");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_PlainSolution_NamesNoFilterAndTargetsTheSolution()
+    {
+        string solution = _environment.PlantSolution("App.sln");
+
+        ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
+
+        config.SolutionFilterPath.ShouldBeNull();
+        config.TargetPath.ShouldBe(solution);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveAsync_WithOrWithoutASolutionFilter_LogsTheSolutionAndWhatItIsRunThrough(bool throughFilter)
+    {
+        string solution = _environment.PlantSolution("App.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
+        using CapturingLoggerProvider logs = new();
+        ConfigResolver resolver = new(
+            new JbLocator(_processRunner, _environment, NullLogger<JbLocator>.Instance),
+            _environment,
+            Logs.For<ConfigResolver>(logs));
+
+        await resolver.ResolveAsync(throughFilter ? filter : solution, Ct);
+
+        LogEntry line = logs.ShouldHaveSingleLineWith("SolutionSource");
+        line.Property("SolutionPath").ShouldBe(solution);
+        line.Property("SolutionFilterPath").ShouldBe(throughFilter ? filter : "no solution filter");
     }
 
     [Fact]
@@ -606,7 +643,7 @@ public sealed class ConfigResolverTests : IDisposable
         string solution = _environment.PlantSolution("App.sln");
         string adjacent = DotSettingsFixtures.PlantBeside(_environment.CurrentDirectory, string.Empty);
         _environment.SetVariable("JB_SETTINGS_PATH", adjacent);
-        string filter = PlantFilter(_environment.CreateTempDirectory(), solution);
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
 
         ResolvedConfig config = await _resolver.ResolveAsync(filter, Ct);
 
@@ -617,7 +654,7 @@ public sealed class ConfigResolverTests : IDisposable
     [Fact]
     public async Task ResolveAsync_SolutionFilterNamesAMissingSolution_ThrowsNamingBoth()
     {
-        string filter = PlantFilter(_environment.CreateTempDirectory(), "Gone.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), "Gone.sln");
         string resolved = Path.Combine(Path.GetDirectoryName(filter)!, "Gone.sln");
 
         var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync(filter, Ct));
@@ -629,7 +666,7 @@ public sealed class ConfigResolverTests : IDisposable
     [Fact]
     public async Task ResolveAsync_SolutionFilterNamesAnInvalidPath_ThrowsNamingBoth()
     {
-        string filter = PlantFilter(_environment.CreateTempDirectory(), "Gone\0.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), "Gone\0.sln");
 
         var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveAsync(filter, Ct));
 
@@ -654,12 +691,42 @@ public sealed class ConfigResolverTests : IDisposable
     [Fact]
     public async Task ResolveForCacheResetAsync_SolutionFilterThatIsGone_ResolvesAnyway()
     {
-        // A reset reads no settings and may be reclaiming a filter's cache after the filter was deleted.
+        // A filter with no file names no solution, so its own path is the only identity left to resolve.
         string missing = Path.Combine(_environment.CreateTempDirectory(), "Removed.slnf");
 
         ResolvedConfig config = await _resolver.ResolveForCacheResetAsync(missing, Ct);
 
         config.SolutionPath.ShouldBe(missing);
+        config.SolutionFilterPath.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ResolveForCacheResetAsync_SolutionFilterThatExists_AddressesTheCacheOfTheSolutionItNames()
+    {
+        string solution = _environment.PlantSolution("App.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
+
+        ResolvedConfig config = await _resolver.ResolveForCacheResetAsync(filter, Ct);
+
+        config.SolutionPath.ShouldBe(solution);
+        config.SolutionFilterPath.ShouldBe(filter);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("""{ "solution": { "path": "Gone.sln", "projects": [] } }""")]
+    // JSON that parses, holding an escaped half of a surrogate pair, which fails only when the string is read.
+    [InlineData("""{ "solution": { "path": "\uD800.sln", "projects": [] } }""")]
+    public async Task ResolveForCacheResetAsync_SolutionFilterThatCannotBeFollowed_FailsNamingTheFilter(string content)
+    {
+        // Resolved anyway, the reset would look under the filter's own path and report nothing to drop for a
+        // cache that is there.
+        string filter = SolutionFiles.Plant(_environment.CreateTempDirectory(), "Broken.slnf", content);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _resolver.ResolveForCacheResetAsync(filter, Ct));
+
+        exception.Message.ShouldStartWith($"The solution filter \"{filter}\" ");
     }
 
     [Fact]
@@ -667,7 +734,7 @@ public sealed class ConfigResolverTests : IDisposable
     {
         // A filter is a view of a solution, not a second one, so it must not make discovery ambiguous.
         string solution = _environment.PlantSolution("App.slnx");
-        PlantFilter(_environment.CurrentDirectory, solution);
+        SolutionFiles.PlantFilter(_environment.CurrentDirectory, solution);
 
         ResolvedConfig config = await _resolver.ResolveAsync(null, Ct);
 
@@ -835,22 +902,9 @@ public sealed class ConfigResolverTests : IDisposable
         second.SolutionPath.ShouldBe(secondSolution);
     }
 
-    /// <summary>
-    ///     Writes <c>App.slnf</c> into <paramref name="directory" /> naming <paramref name="solutionPath" />, spelt
-    ///     as given, and returns its path.
-    /// </summary>
-    private static string PlantFilter(string directory, string solutionPath)
-    {
-        string escaped = JsonSerializer.Serialize(solutionPath);
-        return SolutionFiles.Plant(directory, "App.slnf", $$"""{ "solution": { "path": {{escaped}}, "projects": [] } }""");
-    }
-
     private string WriteSharedGlobalSettings(string content = "")
     {
-        string sharedSettings = Path.Combine(ExpectedSharedSettingsDirectory(), "GlobalSettingsStorage.DotSettings");
-        Directory.CreateDirectory(Path.GetDirectoryName(sharedSettings)!);
-        File.WriteAllText(sharedSettings, content);
-        return sharedSettings;
+        return SolutionFiles.Plant(ExpectedSharedSettingsDirectory(), "GlobalSettingsStorage.DotSettings", content);
     }
 
     private string ExpectedSharedSettingsDirectory()

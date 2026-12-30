@@ -56,15 +56,29 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
                 $"The following files were not found (relative to the solution root \"{solutionDirectory}\", or absolute):\n"
                 + string.Join("\n", missing.Select(file => $"  - {file}")));
 
+        // Through a caller's filter jb matches no ../ path, and the whole-path pattern that would reach the
+        // file can also match another one, which a cleanup would rewrite unasked. So the entry is refused.
+        if (config.SolutionFilterPath is { } callersFilter)
+        {
+            List<string> outside = files.Where(entry => FilePathList.LeavesDirectory(entry, solutionDirectory)).ToList();
+            if (outside.Count > 0)
+                throw new UserErrorException(OutsideTheFilterMessage(callersFilter, config.SolutionPath, outside));
+
+            FilePathList.ThrowIfRespeltInexactly(files, callersFilter);
+        }
+
+        // The missing-file check's own answer, so each entry that check held to naming a file is hashed and
+        // classified as one. Index-aligned with files, as the hashes are.
+        List<bool> wildcards = files.Select(entry => FilePathList.IsWildcard(entry, solutionDirectory)).ToList();
+
         // Index-aligned with files rather than a dictionary: duplicate entries and case-insensitive Windows
         // paths would collide, and the displayed entry must stay aligned. Wildcards get no snapshot, since jb
         // expands them and they are never a single file.
         // Taken before the run queues, so a file that another cleanup rewrites during the wait is classified as
         // changed by this run as well.
         var beforeHashes = new List<byte[]?>(files.Count);
-        foreach (string entry in files)
-            beforeHashes.Add(
-                FilePathList.IsPattern(entry) ? null : HashFile(FilePathList.Resolve(entry, solutionDirectory)));
+        for (var i = 0; i < files.Count; i++)
+            beforeHashes.Add(wildcards[i] ? null : HashFile(FilePathList.Resolve(files[i], solutionDirectory)));
 
         // After validation, which Decide relies on. config keeps naming the solution the files resolve against: a
         // filter changes only what jb loads and how --include has to spell the files.
@@ -72,7 +86,8 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         // reference added to one during it is not in the filter.
         CleanupScope scope = cleanupFilter.Decide(config, files);
         SolutionFilterPlan? filter = scope.Filter;
-        List<string> patterns = IncludePatterns(files, solutionDirectory, filter is not null);
+        bool throughCallersFilter = config.SolutionFilterPath is not null;
+        List<string> patterns = IncludePatterns(files, solutionDirectory, filter is not null, throughCallersFilter);
         List<string> arguments = BuildArguments(config, patterns, resolvedProfile, filter?.Path);
 
         try
@@ -87,7 +102,7 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         // jb has exited (ProcessRunner awaits WaitForExitAsync), so the files are settled for re-hashing.
         var entries = new List<CleanupEntry>(files.Count);
         for (var i = 0; i < files.Count; i++)
-            entries.Add(new CleanupEntry(files[i], Classify(files[i], beforeHashes[i], solutionDirectory)));
+            entries.Add(new CleanupEntry(files[i], Classify(files[i], wildcards[i], beforeHashes[i], solutionDirectory)));
 
         // Debug: this is already in the response, and its interest to the log is the ratio over time rather
         // than any one call. A profile that stopped matching anything shows up here as pass after pass
@@ -111,9 +126,10 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
     ///     <para>
     ///         Made after the run and whether or not it went through a filter: <c>jb</c> cleans a file as one
     ///         project sees it with any set of projects loaded, so the answer does not depend on the filter's
-    ///         decision. For a solution filter the projects are those of the solution it names, since a build of
-    ///         that solution compiles all of them. A file named twice, or under two spellings, is read and counted
-    ///         once.
+    ///         decision. For a solution filter the projects are those of the solution it named when the run
+    ///         started, since a build of that solution compiles all of them. The filter is the caller's file and
+    ///         may have changed while <c>jb</c> ran, so it is not read again. A file named twice, or under two
+    ///         spellings, is read and counted once.
     ///     </para>
     ///     <para>
     ///         The files are rewritten by now, so a reading that fails must not turn a completed cleanup into a
@@ -145,13 +161,10 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         List<SharedFile> shared = [];
         var answered = 0;
         string? firstUnread = null;
-        string? behindFilter = null;
+        string solutionPath = config.SolutionPath;
+        string? behindFilter = config.SolutionFilterPath is null ? null : solutionPath;
         try
         {
-            string solutionPath = config.SolutionPath;
-            if (SolutionFilterFile.IsFilter(solutionPath))
-                solutionPath = behindFilter = SolutionFilterFile.ReadSolutionPath(solutionPath);
-
             ModelReading<IReadOnlyList<SolutionProject>> solution = SolutionModel.ReadProjects(solutionPath);
             if (solution.Value is not { } projects)
             {
@@ -198,8 +211,8 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
 
     /// <summary>
     ///     Builds the <c>jb cleanupcode</c> argument list over <paramref name="includePatterns" />, already spelt
-    ///     for <c>jb</c>, against <paramref name="filterPath" /> when there is one and the solution otherwise.
-    ///     Order is pinned by tests.
+    ///     for <c>jb</c>, against <paramref name="filterPath" /> when there is one, and otherwise the caller's
+    ///     filter or the solution. Order is pinned by tests.
     /// </summary>
     internal static List<string> BuildArguments(
         ResolvedConfig config,
@@ -210,7 +223,7 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         List<string> arguments =
         [
             Subcommand,
-            filterPath ?? config.SolutionPath,
+            filterPath ?? config.TargetPath,
             $"--profile={profile}",
             "--no-build",
             JbRunner.IncludeArgument(includePatterns)
@@ -221,21 +234,35 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         return arguments;
     }
 
+    private static string OutsideTheFilterMessage(string filterPath, string solutionPath, IReadOnlyList<string> outside)
+    {
+        return $"resharper_cleanup cannot name the following files to jb exactly through the solution filter \"{filterPath}\", "
+               + "because, as they are spelt, they are outside its directory:\n"
+               + string.Join("\n", outside.Select(file => $"  - {file}"))
+               + $"\nPass the solution \"{solutionPath}\" as solutionPath instead, or use a filter stored at or above the files.";
+    }
+
     /// <summary>
-    ///     Returns each of <paramref name="files" /> spelt the way <c>jb</c>'s <c>--include</c> matches it: relative
-    ///     to the solution for a solution-wide run, and anchored on the whole path when
-    ///     <paramref name="throughFilter" /> is set, since the filter lives in another directory.
+    ///     Returns each of <paramref name="files" /> spelt the way <c>jb</c>'s <c>--include</c> matches it: by
+    ///     <see cref="FilePathList.ToIncludePattern" /> for a solution-wide run, anchored on the whole path when
+    ///     <paramref name="throughServersFilter" /> is set, since the server's own filter lives in another
+    ///     directory, and relative to the filter's directory when <paramref name="throughCallersFilter" /> is.
     /// </summary>
+    /// <remarks>
+    ///     <see cref="FilePathList.ToCallerFilterIncludePattern" /> spells an entry outside a caller's filter by its
+    ///     whole path, and none reaches it from here: <see cref="RunAsync" /> has refused every such entry.
+    /// </remarks>
     internal static List<string> IncludePatterns(
         IReadOnlyList<string> files,
         string solutionDirectory,
-        bool throughFilter)
+        bool throughServersFilter,
+        bool throughCallersFilter)
     {
-        Func<string, string, string> spell = throughFilter
-            ? FilePathList.ToFilterIncludePattern
-            : FilePathList.ToIncludePattern;
-
-        return files.Select(entry => spell(entry, solutionDirectory)).ToList();
+        return files
+            .Select(entry => throughServersFilter
+                ? FilePathList.ToFilterIncludePattern(entry, solutionDirectory)
+                : FilePathList.IncludePatternFor(entry, solutionDirectory, throughCallersFilter))
+            .ToList();
     }
 
     /// <summary>
@@ -290,10 +317,13 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
                + "that is on disk but in no project matches nothing.";
     }
 
-    /// <summary>Classifies one requested entry against its pre-run hash.</summary>
-    private static CleanupFileStatus Classify(string entry, byte[]? beforeHash, string solutionDirectory)
+    /// <summary>
+    ///     Classifies one requested entry: a pattern where <paramref name="isWildcard" /> is set, and otherwise
+    ///     by its hash after the run against <paramref name="beforeHash" />.
+    /// </summary>
+    private static CleanupFileStatus Classify(string entry, bool isWildcard, byte[]? beforeHash, string solutionDirectory)
     {
-        if (FilePathList.IsPattern(entry)) return CleanupFileStatus.Pattern;
+        if (isWildcard) return CleanupFileStatus.Pattern;
 
         byte[]? afterHash = HashFile(FilePathList.Resolve(entry, solutionDirectory));
         if (beforeHash is null || afterHash is null) return CleanupFileStatus.StatusUnknown;

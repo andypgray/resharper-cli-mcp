@@ -27,7 +27,8 @@ internal static class JbSidecar
     /// <remarks>
     ///     Both paths are absolute by contract (<c>ResolvedConfig</c> resolves them), so normalising here only
     ///     folds separators and Windows casing, and never consults the process working directory. The key is
-    ///     one-way: nothing can invert it back into a solution path, and nothing needs to.
+    ///     one-way: nothing can invert it back into a solution path, and nothing needs to. Two keys can cover one
+    ///     generation, in the states <see cref="JbCacheGenerations.NameComparison" /> lists.
     /// </remarks>
     internal static string ComputeKey(string solutionPath, string cacheHome)
     {
@@ -76,7 +77,8 @@ internal static class JbSidecar
     /// <remarks>
     ///     <see cref="FileShare.ReadWrite" />: a concurrent server writing or reading the same generation's
     ///     records must not see a sharing violation over what is only a hint or a promise. The lock file must
-    ///     conflict, so it does not go through here.
+    ///     conflict, so it does not go through here. A symbolic link at the sidecar's path is followed, so the
+    ///     open truncates the file it points at; putting one there takes write access to the cache home.
     /// </remarks>
     internal static FileStream OpenToWrite(string solutionPath, string cacheHome, string extension)
     {

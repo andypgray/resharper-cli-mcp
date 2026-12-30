@@ -1,3 +1,4 @@
+using ModelContextProtocol.Client;
 using NSubstitute;
 using Shouldly;
 using Xunit;
@@ -36,6 +37,11 @@ public sealed class ResharperToolsCleanupTests : IDisposable
     {
         _environment.PlantSolution("App.sln");
     }
+
+    public static bool OnWindows => OperatingSystem.IsWindows();
+
+    /// <summary>Gets whether <see cref="Path.GetRelativePath" /> ignores case here.</summary>
+    public static bool FoldsCase => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -124,8 +130,8 @@ public sealed class ResharperToolsCleanupTests : IDisposable
     [Fact]
     public async Task CleanupAsync_AbsolutePaths_ReachJbRelativeAndAreReportedAsTheCallerSpeltThem()
     {
-        // jb's --include matches relative paths only: an absolute one passed through verbatim matches
-        // nothing, and the run exits 3 with "No items were found to cleanup". The tool documents an absolute
+        // jb's --include matches no absolute path on the solution's own volume: passed one verbatim, the
+        // run exits 3 with "No items were found to cleanup". The tool documents an absolute
         // path as accepted, so this is that promise kept.
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/A.cs");
         SolutionFiles.Plant(_environment.CurrentDirectory, "src/B.cs");
@@ -148,6 +154,250 @@ public sealed class ResharperToolsCleanupTests : IDisposable
             "Cleanup completed with profile \"Built-in: Full Cleanup\". 0 of 2 file(s) changed on disk:\n"
             + $"  - {absolute[0]} (unchanged)\n"
             + $"  - {absolute[1]} (unchanged)");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_AFileWithASemicolonInItsName_IsRefusedBeforeAnyCleanup()
+    {
+        // The entry names a real file, so the split keeps it whole, and jb would read it as a request to rewrite
+        // the other two.
+        SolutionFiles.Plant(_environment.CurrentDirectory, "A.cs");
+        SolutionFiles.Plant(_environment.CurrentDirectory, "B.cs");
+        SolutionFiles.Plant(_environment.CurrentDirectory, "A.cs;B.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.CleanupAsync(["A.cs;B.cs"], cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            "The files entry \"A.cs;B.cs\" still holds \";\" after joined paths were split. jb reads \";\" as the "
+            + "separator between include patterns, so the entry cannot reach it as one pattern. Nothing was inspected "
+            + "or cleaned up.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_AWildcardEntryHoldingANul_IsRefusedBeforeAnyCleanup()
+    {
+        // A wildcard is never resolved against the disk, so the missing-file check does not meet the NUL.
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.CleanupAsync(["src/*.cs\0.bak"], cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            "The files entry \"src/*.cs\\0.bak\" holds a NUL character, which cannot be passed on jb's command line. "
+            + "Nothing was inspected or cleaned up.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_AnEntryThatComesBackIntoACallersFilterDirectory_IsNotRefusedForThatDirectorysSemicolon()
+    {
+        // The ";" is in the directory the entry comes back through, and the pattern jb is sent does not hold it.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "w;x");
+        SolutionFiles.PlantThreeProjects(root);
+        string filter = SolutionFiles.PlantFilter(root, "App.slnx");
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        await tools.CleanupAsync(["../w;x/A/Foo.cs"], solutionPath: filter, cancellationToken: Ct);
+
+        cleanupArguments.ShouldNotBeNull();
+        cleanupArguments.ShouldContain("--include=A/Foo.cs");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_ASolutionUnderADirectoryWithASemicolonInItsPath_SendsJbOnePatternAndTheSolution()
+    {
+        // Through the server's filter the file would be spelt by its whole path, ";" included.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "work;v2");
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        await tools.CleanupAsync(["A/Foo.cs"], solutionPath: solution, cancellationToken: Ct);
+
+        cleanupArguments.ShouldNotBeNull();
+        cleanupArguments[1].ShouldBe(solution);
+        cleanupArguments.ShouldContain("--include=A/Foo.cs");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_AnAbsoluteWildcardBelowADirectoryWithASemicolonInItsName_ReachesJbAsOnePattern()
+    {
+        // Split at the ";", the first piece would fail the call as a missing file nobody named.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "work;v2");
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        await tools.CleanupAsync([Path.Combine(root, "A", "*.cs")], solutionPath: solution, cancellationToken: Ct);
+
+        cleanupArguments.ShouldNotBeNull();
+        cleanupArguments[1].ShouldBe(solution);
+        cleanupArguments.ShouldContain("--include=A/*.cs");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_JoinedPathsWhoseParentSegmentTakesTheSemicolonAway_FailsOnTheMissingFile()
+    {
+        // Resolved as one path, the entry is a wildcard over another directory, and the missing file is not in it.
+        string root = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        string missing = Path.Combine(root, "A", "Missing.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.CleanupAsync([missing + ";src/../B/*.cs"], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(MissingFile(root, missing));
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Theory]
+    [InlineData("./work;v2/A/Gone.cs")]
+    [InlineData("work;v2//A/Gone.cs")]
+    [InlineData("x/../work;v2/A/Gone.cs")]
+    public async Task CleanupAsync_AMissingFileBelowADirectoryWithASemicolon_IsNotCutIntoFilesThatExist(string entry)
+    {
+        // Each piece of the entry names a file here, so cut in two it would pass the missing-file check.
+        string above = _environment.CreateTempDirectory() + Path.DirectorySeparatorChar;
+        string root = above + "work;v2";
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        SolutionFiles.Plant(above, "work");
+        SolutionFiles.Plant(root, "v2/A/Gone.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.CleanupAsync([above + entry], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(MissingFile(root, above + entry));
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Theory]
+    [InlineData("work;v2[1]/A/Gone.cs")]
+    [InlineData("./work;v2[1]/A/Gone.cs")]
+    public async Task CleanupAsync_AMissingFileBelowADirectoryWithABracket_FailsBeforeTheOtherFileIsCleaned(string entry)
+    {
+        // The bracket is in the solution directory's name and not in the pattern, so the entry is no wildcard.
+        string above = _environment.CreateTempDirectory() + Path.DirectorySeparatorChar;
+        string root = above + "work;v2[1]";
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.CleanupAsync([above + entry, "A/Foo.cs"], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(MissingFile(root, above + entry));
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_AnAbsoluteEntryItsPatternMayNotCarryOver_IsRefusedBeforeAnyCleanup()
+    {
+        // As a pattern the entry is the whole solution. Cut at the ";", its first piece names a file here.
+        string above = _environment.CreateTempDirectory() + Path.DirectorySeparatorChar;
+        string root = above + "work;v2";
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        SolutionFiles.Plant(above, "work");
+        string entry = above + "work;v2/Missing*/../**/*.cs";
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.CleanupAsync([entry], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            $"The files entry \"{entry}\" holds \";\" or \",\" in the name of a directory it shares with \"{root}\", and "
+            + "the pattern jb would be given for it, \"**/*.cs\", may not name the same files. Nothing was inspected or "
+            + "cleaned up. If the entry joins several paths, pass each as an entry of its own. If it is one path, "
+            + "rewrite it or leave it out, and do not respell it as a relative path that holds \";\" or \",\", which "
+            + "would be split.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact]
+    public async Task CleanupAsync_AnAbsoluteWildcardWithAParentSegmentAfterAWildcard_IsRefusedBeforeAnyCleanup()
+    {
+        // Relative to the solution the entry is every C# file the solution loads.
+        string root = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        string entry = root + "/Missing*/../**/*.cs";
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.CleanupAsync([entry], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            $"The files entry \"{entry}\" cannot be passed to jb exactly (it has a \"..\" after a wildcard): the pattern "
+            + "jb would be given for it, \"**/*.cs\", could match files it does not name. Nothing was inspected or "
+            + "cleaned up. Rewrite the entry or leave it out.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact(Skip = "Windows reads a backslash as a separator, so no file name holds one.", SkipWhen = nameof(OnWindows))]
+    public async Task CleanupAsync_AFileWithABackslashInItsNameGivenByItsAbsolutePath_IsRefusedBeforeAnyCleanup()
+    {
+        // Its pattern names the other file.
+        string root = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        SolutionFiles.Plant(root, "A/src/A.cs");
+        string entry = SolutionFiles.Plant(root, @"A/src\A.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.CleanupAsync([entry], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            $"The files entry \"{entry}\" cannot be passed to jb exactly (a \"\\\" in its path would reach jb as \"/\"): "
+            + "the pattern jb would be given for it, \"A/src/A.cs\", could match files it does not name. Nothing was "
+            + "inspected or cleaned up. Rewrite the entry or leave it out.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
+    }
+
+    [Fact(Skip = "Only Windows and macOS take a path in another letter case for the same path.", SkipUnless = nameof(FoldsCase))]
+    public async Task CleanupAsync_AnAbsolutePathThroughADirectorySpeltInAnotherCase_IsCleanedAsBefore()
+    {
+        // One directory under both spellings, so the pattern names the file the entry names.
+        string above = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(Path.Combine(above, "Team"));
+        Assert.SkipUnless(
+            Directory.Exists(Path.Combine(above, "team")),
+            "The temp directory keeps names that differ only in case apart, so the other spelling names no directory.");
+        List<string>? cleanupArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: args => cleanupArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        await tools.CleanupAsync([Path.Combine(above, "team", "A", "Foo.cs")], solutionPath: solution, cancellationToken: Ct);
+
+        cleanupArguments.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task ListTools_TheFilesParameterOfBothTools_SaysWhichJoinedPathsAreRefused()
+    {
+        // A caller told only that joined paths are split would join these as well, and have the call refused.
+        const string note =
+            " Pass one path per element. An element joining several with ; or , is split, or refused where it starts "
+            + "with an absolute path that shares with the solution a directory that has ; or , in its name.";
+        await using McpPipelineHarness harness = await McpPipelineHarness.StartAsync(Ct);
+
+        IList<McpClientTool> tools = await harness.Client.ListToolsAsync(cancellationToken: Ct);
+
+        string cleanup = tools.ShouldAdvertise(ResharperTools.CleanupToolName).PropertySchema("files").GetProperty("description").GetString()!;
+        string inspect = tools.ShouldAdvertise(ResharperTools.InspectToolName).PropertySchema("files").GetProperty("description").GetString()!;
+        cleanup.ShouldEndWith(note);
+        inspect.ShouldEndWith(note);
     }
 
     [Fact]
@@ -179,7 +429,7 @@ public sealed class ResharperToolsCleanupTests : IDisposable
         exception.Message.ShouldContain("The following files were not found");
         exception.Message.ShouldContain("- src/Missing.cs");
         exception.Message.ShouldNotContain("src/A.cs,src/Missing.cs");
-        await _processRunner.DidNotReceive().AnyRunWith(args => args != null && JbStubs.IsRunOf(args, "cleanupcode"));
+        await _processRunner.DidNotReceive().AnyJbRunOf("cleanupcode");
     }
 
     [Theory]
@@ -487,6 +737,12 @@ public sealed class ResharperToolsCleanupTests : IDisposable
         JbStubs.AnswerAsHealthyJb(_processRunner, onRun: _ => File.WriteAllText(foo, "cleaned"));
 
         return solution;
+    }
+
+    /// <summary>Returns the error a cleanup fails with when <paramref name="entry" /> alone names no file.</summary>
+    private static string MissingFile(string root, string entry)
+    {
+        return $"The following files were not found (relative to the solution root \"{root}\", or absolute):\n  - {entry}";
     }
 
     /// <summary>Builds the tool methods over this class's environment and process runner.</summary>

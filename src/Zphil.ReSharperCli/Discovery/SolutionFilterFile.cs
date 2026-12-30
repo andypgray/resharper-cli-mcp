@@ -9,8 +9,9 @@ namespace Zphil.ReSharperCli.Discovery;
 /// </summary>
 /// <remarks>
 ///     <c>jb</c> takes a filter wherever it takes a solution, and mounts the settings of the solution the filter
-///     names rather than any beside the filter itself, so this server has to follow the same pointer to find the
-///     <c>.DotSettings</c> and the cleanup profile <c>jb</c> will use.
+///     names rather than any beside the filter itself. It opens that solution's cache generation too. So this
+///     server has to follow the same pointer to find the <c>.DotSettings</c> and the cleanup profile <c>jb</c>
+///     will use, and to identify the cache a run through the filter shares.
 /// </remarks>
 internal static class SolutionFilterFile
 {
@@ -56,8 +57,11 @@ internal static class SolutionFilterFile
                 ? path.GetString()
                 : null;
         }
-        catch (Exception exception) when (FilesystemFailure.Covers(exception) || exception is JsonException)
+        catch (Exception exception) when (FilesystemFailure.Covers(exception)
+                                          || exception is JsonException or InvalidOperationException)
         {
+            // InvalidOperationException is how a JSON string that is not valid text is reported: one escaping
+            // half of a surrogate pair parses, and fails only when it is read.
             throw new UserErrorException($"The solution filter \"{filterPath}\" could not be read: {exception.Message}", exception);
         }
 

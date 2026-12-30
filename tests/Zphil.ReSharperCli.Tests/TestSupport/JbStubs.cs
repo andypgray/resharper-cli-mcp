@@ -91,22 +91,33 @@ internal static class JbStubs
     }
 
     /// <summary>
-    ///     Leaves behind what a successful <c>jb</c> run leaves: the cache generation for the solution it was
-    ///     given, under the caches-home it was told to use, both read back out of the argument list the
-    ///     server built.
+    ///     Leaves behind what a successful <c>jb</c> run leaves: the cache generation of the solution it was
+    ///     given, or of the solution the filter it was given names, under the caches-home it was told to use,
+    ///     all read back out of the argument list the server built.
     /// </summary>
     /// <remarks>
-    ///     A stub that returns exit 0 and creates nothing claims a success no real run produces:
-    ///     <see cref="JbWarmMarker.Stamp" /> then finds no directory carrying this solution's computed hash,
-    ///     and the runner warns that <c>jb</c>'s naming has drifted, which is true of the double rather than of
-    ///     <c>jb</c>. The warning is latched per runner, so it lands in the log of the test that ran the stub,
-    ///     every time, and fails that test's own <c>Warnings.ShouldBeEmpty()</c> rather than another's.
+    ///     <para>
+    ///         A stub that returns exit 0 and creates nothing claims a success no real run produces:
+    ///         <see cref="JbWarmMarker.Stamp" /> then finds no directory carrying this solution's computed hash,
+    ///         and the runner warns that <c>jb</c>'s naming has drifted, which is true of the double rather than of
+    ///         <c>jb</c>. The warning is latched per runner, so it lands in the log of the test that ran the stub,
+    ///         every time, and fails that test's own <c>Warnings.ShouldBeEmpty()</c> rather than another's.
+    ///     </para>
+    ///     <para>
+    ///         A run through a solution filter leaves the generation of the solution the filter names, read
+    ///         with <see cref="SolutionFilterFile.ReadSolutionPath" />: the server keys its records by that
+    ///         solution, and the contract suite watches that <c>jb</c> builds its generation. A filter that
+    ///         names no solution that exists throws. The server reads a caller's filter before it spawns
+    ///         <c>jb</c> and writes its own from the solution it read, so a stubbed success on such a filter is
+    ///         a mistake in the test's arrangement, and exit 0 with nothing planted would report it as naming
+    ///         drift.
+    ///     </para>
     /// </remarks>
     private static void PlantGenerationFromJbRun(IReadOnlyList<string> arguments)
     {
         const string CachesHome = "--caches-home=";
 
-        // jb's argument list leads with the subcommand, then the solution path.
+        // jb's argument list leads with the subcommand, then the solution or the solution filter.
         if (arguments.Count < 2) return;
 
         string? cacheHome = arguments
@@ -114,7 +125,30 @@ internal static class JbStubs
 
         if (string.IsNullOrEmpty(cacheHome)) return;
 
-        CacheHomes.PlantGenerationFor(cacheHome, arguments[1]);
+        CacheHomes.PlantGenerationFor(cacheHome, SolutionOf(arguments[1]));
+    }
+
+    /// <summary>
+    ///     Returns the solution a run against <paramref name="target" /> loads: the target itself, or the
+    ///     solution a filter names.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The filter names no solution that can be followed.</exception>
+    private static string SolutionOf(string target)
+    {
+        if (!SolutionFilterFile.IsFilter(target)) return target;
+
+        try
+        {
+            return SolutionFilterFile.ReadSolutionPath(target);
+        }
+        catch (UserErrorException exception)
+        {
+            // Not a UserErrorException: the tool pipeline answers one as an expected error and logs nothing.
+            throw new InvalidOperationException(
+                $"The stubbed jb was asked to succeed on the solution filter \"{target}\", which names no solution "
+                + "it can follow. Plant a filter that names a solution file that exists, or answer the run with a failure.",
+                exception);
+        }
     }
 
     /// <summary>

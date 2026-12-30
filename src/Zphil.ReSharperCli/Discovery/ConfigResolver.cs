@@ -18,6 +18,11 @@ internal sealed record ConfigWarnings(string? MissingSettingsPath);
 /// <summary>Represents everything needed to shell out to <c>jb</c>.</summary>
 /// <remarks>
 ///     <paramref name="SolutionPath" /> and <paramref name="CacheHome" /> are always resolved absolute.
+///     <paramref name="SolutionPath" /> is the solution whose cache generation <c>jb</c> opens and whose settings
+///     it mounts. For a caller's solution filter, that is the solution the filter's <c>solution.path</c> names,
+///     and <paramref name="SolutionFilterPath" /> is the filter, resolved absolute. A filter with no file on disk
+///     leaves <paramref name="SolutionFilterPath" /> null, and the filter this server writes for a cleanup is not
+///     carried here.
 ///     <paramref name="SettingsPathIsCustomLayer" /> says whether <paramref name="SettingsPath" /> rides
 ///     <c>jb</c>'s command line as <c>--settings</c>: true for any path but those of the solution's own
 ///     settings file and the global one, so a project's own <c>.csproj.DotSettings</c> is passed, and so is a
@@ -42,19 +47,26 @@ internal sealed record ResolvedConfig(
     string? ExtensionSource,
     string JbExecutablePath,
     ConfigWarnings Warnings,
-    string? JbVersion = null)
+    string? JbVersion = null,
+    string? SolutionFilterPath = null)
 {
+    /// <summary>
+    ///     Gets the file <c>jb</c> is run against: the caller's solution filter where there is one, and the
+    ///     solution otherwise.
+    /// </summary>
+    public string TargetPath => SolutionFilterPath ?? SolutionPath;
+
     /// <summary>
     ///     Gets the directory holding the solution, the root a relative <c>files</c> entry resolves against.
     /// </summary>
     /// <remarks>
     ///     For a solution filter, the filter's own directory rather than the solution's, because that is where
-    ///     <c>jb</c> anchors <c>--include</c>. Never null, because <see cref="SolutionPath" /> is always absolute.
+    ///     <c>jb</c> anchors <c>--include</c>. Never null, because <see cref="TargetPath" /> is always absolute.
     ///     The directory exists for every config the analysis tools see; a config from
     ///     <see cref="ConfigResolver.ResolveForCacheResetAsync" /> may name the solution of a deleted checkout,
     ///     whose directory need not exist.
     /// </remarks>
-    public string SolutionDirectory => Path.GetDirectoryName(SolutionPath)!;
+    public string SolutionDirectory => Path.GetDirectoryName(TargetPath)!;
 }
 
 /// <summary>
@@ -92,7 +104,9 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
     ///     is what lets the cache a deleted worktree or clone left behind be named and reclaimed. Only that
     ///     branch is relaxed. <c>JB_SOLUTION_PATH</c> pointing at a file that is not there is a misconfigured
     ///     server, and working-directory discovery cannot conjure a path out of nothing, so both still fail.
-    ///     <c>jb</c> is still located first, so every tool asks the same of an installation.
+    ///     <c>jb</c> is still located first, so every tool asks the same of an installation. A solution filter that
+    ///     exists is read, because the cache is that of the solution it names, and one that cannot be followed fails
+    ///     the call. A filter with no file on disk is addressed by its own path.
     /// </remarks>
     public Task<ResolvedConfig> ResolveForCacheResetAsync(string? solutionPathOverride, CancellationToken cancellationToken)
     {
@@ -108,17 +122,19 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
         JbInstallation installation = await jbLocator.LocateAsync(cancellationToken);
         SolutionResolution solution = ResolveSolutionPath(solutionPathOverride, overrideMayBeMissing);
 
-        // jb mounts the settings of the solution a filter names, so the chain anchors there too. A reset runs no
-        // jb and reads no settings that matter to it, and may be reclaiming a filter that is no longer on disk.
-        string settingsAnchor = SolutionFilterFile.IsFilter(solution.Path) && !overrideMayBeMissing
-            ? SolutionFilterFile.ReadSolutionPath(solution.Path)
-            : solution.Path;
-        SettingsResolution settings = ResolveSettingsPath(settingsAnchor);
+        // jb opens the cache generation, and mounts the settings, of the solution a filter names, so the cache
+        // identity and the settings chain both anchor there. A filter that is not on disk cannot be followed:
+        // only a reset resolves one, and it addresses the cache by the path it was given.
+        bool isFilter = SolutionFilterFile.IsFilter(solution.Path);
+        bool goneFilter = isFilter && overrideMayBeMissing && !File.Exists(solution.Path);
+        string? filterPath = isFilter && !goneFilter ? solution.Path : null;
+        string solutionPath = filterPath is null ? solution.Path : SolutionFilterFile.ReadSolutionPath(filterPath);
+        SettingsResolution settings = ResolveSettingsPath(solutionPath);
         DeclaredCleanupProfile declaredProfile = ReadDeclaredProfile(settings);
         string cacheHome = ResolveCacheHome() ?? throw new UserErrorException(NoCacheHomeMessage);
 
         ResolvedConfig config = new(
-            solution.Path,
+            solutionPath,
             settings.Path,
             settings.IsCustomLayer,
             declaredProfile.Name,
@@ -128,7 +144,8 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
             EmptyToNull(environment.GetVariable("JB_EXTENSION_SOURCE")),
             installation.ExecutablePath,
             new ConfigWarnings(settings.MissingEnvPath),
-            installation.Version);
+            installation.Version,
+            filterPath);
 
         Report(config, solution.Source);
 
@@ -163,10 +180,11 @@ internal sealed class ConfigResolver(JbLocator jbLocator, IEnvironment environme
     private void Report(ResolvedConfig config, string solutionSource)
     {
         logger.LogInformation(
-            "Resolved solution {SolutionPath} ({SolutionSource}) against jb {JbVersion} at {JbPath}, cache home {CacheHome}, "
+            "Resolved solution {SolutionPath} ({SolutionSource}), run through {SolutionFilterPath}, against jb {JbVersion} at {JbPath}, cache home {CacheHome}, "
             + "settings {SettingsPath} ({SettingsLayer}), extensions {Extensions}",
             config.SolutionPath,
             solutionSource,
+            config.SolutionFilterPath ?? "no solution filter",
             config.JbVersion,
             config.JbExecutablePath,
             config.CacheHome,

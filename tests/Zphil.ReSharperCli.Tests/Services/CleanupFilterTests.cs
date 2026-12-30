@@ -20,6 +20,8 @@ public sealed class CleanupFilterTests : IDisposable
         _filter = JbRunners.Filter(_environment.CreateTempDirectory());
     }
 
+    public static bool OnWindows => OperatingSystem.IsWindows();
+
     public void Dispose()
     {
         _environment.Dispose();
@@ -86,12 +88,43 @@ public sealed class CleanupFilterTests : IDisposable
     [InlineData("razor file", "\"A/Counter.razor\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner", nameof(SolutionWideCause.File))]
     [InlineData("vb file under a C# project", "\"A/Foo.vb\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner", nameof(SolutionWideCause.File))]
     [InlineData("F# owner", "\"A/Foo.cs\": A/A.fsproj is not a C# or Visual Basic project, whose default Compile items are the only ones read", nameof(SolutionWideCause.File))]
+    [InlineData(
+        "semicolon in the path",
+        "the solution's directory has \";\" in its path, which jb reads as the separator between include patterns",
+        nameof(SolutionWideCause.Standing))]
+    [InlineData(
+        "semicolon in the path and a wildcard",
+        "the solution's directory has \";\" in its path, which jb reads as the separator between include patterns",
+        nameof(SolutionWideCause.Standing))]
+    // The switch and the caller's filter are given ahead of the semicolon: renaming the directory changes neither.
+    [InlineData("switched off under a semicolon path", "RESHARPER_MCP_CLEANUP_FILTER is off", nameof(SolutionWideCause.Standing))]
+    [InlineData("already a filter under a semicolon path", "the solution is already a solution filter", nameof(SolutionWideCause.SolutionFilter))]
+    [InlineData(
+        "bracket in the path",
+        "the solution's directory has \"*\", \"?\" or \"[\" in its path, each of which this server counts as a wildcard in an include pattern",
+        nameof(SolutionWideCause.Standing))]
+    [InlineData(
+        "bracket in the path and the file named absolutely",
+        "the solution's directory has \"*\", \"?\" or \"[\" in its path, each of which this server counts as a wildcard in an include pattern",
+        nameof(SolutionWideCause.Standing))]
+    [InlineData(
+        "bracket in the path and a wildcard",
+        "the solution's directory has \"*\", \"?\" or \"[\" in its path, each of which this server counts as a wildcard in an include pattern",
+        nameof(SolutionWideCause.Standing))]
+    // The semicolon's reason comes first, and so do the switch's and the caller's filter's.
+    [InlineData(
+        "semicolon and bracket in the path",
+        "the solution's directory has \";\" in its path, which jb reads as the separator between include patterns",
+        nameof(SolutionWideCause.Standing))]
+    [InlineData("switched off under a bracket path", "RESHARPER_MCP_CLEANUP_FILTER is off", nameof(SolutionWideCause.Standing))]
+    [InlineData("already a filter under a bracket path", "the solution is already a solution filter", nameof(SolutionWideCause.SolutionFilter))]
     public void Decide_NoFilterCouldNarrowIt_RunsSolutionWideSayingWhy(string shape, string reason, string cause)
     {
         // Arrange
         string solution = SolutionFiles.PlantThreeProjects(_root);
         IReadOnlyList<string> files = ["A/Foo.cs"];
         CleanupFilter filter = _filter;
+        string? callersFilter = null;
 
         switch (shape)
         {
@@ -99,7 +132,42 @@ public sealed class CleanupFilterTests : IDisposable
                 filter = JbRunners.Filter(_environment.CreateTempDirectory(), false);
                 break;
             case "already a filter":
-                solution = SolutionFiles.Plant(_root, "App.slnf", "{}");
+                callersFilter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solution);
+                break;
+            case "semicolon in the path":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "work;v2"));
+                break;
+            case "semicolon in the path and a wildcard":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "work;v2"));
+                files = ["A/Foo.cs", "A/*.cs"];
+                break;
+            case "switched off under a semicolon path":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "work;v2"));
+                filter = JbRunners.Filter(_environment.CreateTempDirectory(), false);
+                break;
+            case "already a filter under a semicolon path":
+                callersFilter = SolutionFiles.PlantFilter(Path.Combine(_root, "work;v2"), solution);
+                break;
+            case "bracket in the path":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "repo[1]"));
+                break;
+            case "bracket in the path and the file named absolutely":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "repo[1]"));
+                files = [Path.Combine(_root, "repo[1]", "A", "Foo.cs")];
+                break;
+            case "bracket in the path and a wildcard":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "repo[1]"));
+                files = ["A/Foo.cs", "A/*.cs"];
+                break;
+            case "semicolon and bracket in the path":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "work;v2[1]"));
+                break;
+            case "switched off under a bracket path":
+                solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, "repo[1]"));
+                filter = JbRunners.Filter(_environment.CreateTempDirectory(), false);
+                break;
+            case "already a filter under a bracket path":
+                callersFilter = SolutionFiles.PlantFilter(Path.Combine(_root, "repo[1]"), solution);
                 break;
             case "wildcard":
                 files = ["A/Foo.cs", "A/*.cs"];
@@ -225,7 +293,8 @@ public sealed class CleanupFilterTests : IDisposable
         }
 
         // Act
-        CleanupScope scope = filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), files);
+        ResolvedConfig config = Configs.With(solution, _environment.CreateTempDirectory(), solutionFilterPath: callersFilter);
+        CleanupScope scope = filter.Decide(config, files);
 
         // Assert
         scope.Filter.ShouldBeNull();
@@ -290,6 +359,24 @@ public sealed class CleanupFilterTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Decide_SolutionIsAlreadyAFilter_SaysSoWhetherOrNotTheFilterIsSwitchedOn(bool enabled)
+    {
+        string solution = SolutionFiles.PlantThreeProjects(_root);
+        string callersFilter = SolutionFiles.PlantFilter(_root, solution);
+        using CapturingLoggerProvider logs = new();
+        CleanupFilter filter = new(_environment.CreateTempDirectory(), enabled, Logs.For<CleanupFilter>(logs));
+
+        ResolvedConfig config = Configs.With(solution, _environment.CreateTempDirectory(), solutionFilterPath: callersFilter);
+        CleanupScope scope = filter.Decide(config, ["A/Foo.cs"]);
+
+        scope.Cause.ShouldBe(SolutionWideCause.SolutionFilter);
+        scope.SolutionWideBecause.ShouldBe("the solution is already a solution filter");
+        logs.ShouldHaveSingleLineWith("SolutionPath").Message.ShouldBe($"Cleanup of {callersFilter} loads every project that solution filter selects");
+    }
+
+    [Theory]
     [InlineData("A/A.csproj", """<ItemGroup><ProjectReference Include="../B/B.csproj" /><Compile Remove="Other/**" /></ItemGroup>""")]
     [InlineData("C/C.csproj", """<ItemGroup><Compile Include="../A/Bar.cs" Link="Bar.cs" /></ItemGroup>""")]
     public void Decide_CompileItemsThatCannotNameTheFile_StillFilter(string project, string body)
@@ -331,6 +418,45 @@ public sealed class CleanupFilterTests : IDisposable
         CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), [file]);
 
         scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause).ProjectCount.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("/x[1]/../A/Foo.cs")]
+    [InlineData("/x*/../A/Foo.cs")]
+    public void Decide_AnAbsoluteEntryWhoseWildcardAParentSegmentLeaves_FiltersForTheFileItNames(string belowTheRoot)
+    {
+        // The wildcard is in the entry and not in the path relative to the solution's directory, whose own path
+        // has none, so validation held the entry to naming the file.
+        string solution = SolutionFiles.PlantThreeProjects(_root);
+
+        CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), [_root + belowTheRoot]);
+
+        scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause).ProjectCount.ShouldBe(2);
+    }
+
+    [Fact(Skip = "Windows reads a backslash as a separator, so no file name holds one.", SkipWhen = nameof(OnWindows))]
+    public void Decide_ABackslashInTheSolutionDirectorysPath_RunsSolutionWide()
+    {
+        string solution = SolutionFiles.PlantThreeProjects(Path.Combine(_root, @"repo\part"));
+
+        CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), ["A/Foo.cs"]);
+
+        scope.Filter.ShouldBeNull();
+        scope.SolutionWideBecause.ShouldBe("the solution's directory has \"\\\" in its path, which would reach jb as \"/\" in an include pattern");
+        scope.Cause.ShouldBe(SolutionWideCause.Standing);
+    }
+
+    [Fact(Skip = "Windows reads a backslash as a separator, so no file name holds one.", SkipWhen = nameof(OnWindows))]
+    public void Decide_AFileWithABackslashInItsName_RunsSolutionWideForThatFile()
+    {
+        string solution = SolutionFiles.PlantThreeProjects(_root);
+        SolutionFiles.Plant(_root, @"A/src\A.cs");
+
+        CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), [@"A/src\A.cs"]);
+
+        scope.Filter.ShouldBeNull();
+        scope.SolutionWideBecause.ShouldBe("\"A/src\\A.cs\": its path has a \"\\\", which would reach jb as \"/\" in the pattern a filter needs");
+        scope.Cause.ShouldBe(SolutionWideCause.File);
     }
 
     /// <summary>Replaces project A with one that keeps its reference to B and adds <paramref name="items" />.</summary>

@@ -68,15 +68,34 @@ public sealed class CleanupServiceArgumentTests
     }
 
     [Fact]
-    public void IncludePatterns_ThroughAFilter_AnchorsOnTheWholePathWhereASolutionWideRunStaysRelative()
+    public void BuildArguments_CallersFilter_RunsJbAgainstTheFilter()
+    {
+        List<string> arguments = CleanupService.BuildArguments(
+            Configs.With(SolutionPath, CacheHome, solutionFilterPath: "/sln/Team.slnf"), ["src/A.cs"], CleanupService.DefaultProfile);
+
+        arguments.ShouldBe(
+        [
+            "cleanupcode",
+            "/sln/Team.slnf",
+            "--profile=Built-in: Full Cleanup",
+            "--no-build",
+            "--include=src/A.cs",
+            "--caches-home=/cache"
+        ]);
+    }
+
+    [Fact]
+    public void IncludePatterns_ThroughTheServersFilter_AnchorsOnTheWholePathWhereTheOtherRunsStayRelative()
     {
         // Rooted at whatever this platform's root is, so the anchored spelling is the same everywhere.
         string solutionDirectory = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "repo");
 
-        List<string> filtered = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, true);
-        List<string> solutionWide = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, false);
+        List<string> filtered = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, true, false);
+        List<string> callersFilter = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, false, true);
+        List<string> solutionWide = CleanupService.IncludePatterns(["src/A.cs"], solutionDirectory, false, false);
 
         filtered.ShouldBe(["**/repo/src/A.cs"]);
+        callersFilter.ShouldBe(["src/A.cs"]);
         solutionWide.ShouldBe(["src/A.cs"]);
     }
 }

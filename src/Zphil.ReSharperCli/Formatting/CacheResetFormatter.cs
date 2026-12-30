@@ -1,3 +1,4 @@
+using Zphil.ReSharperCli.Discovery;
 using Zphil.ReSharperCli.Services;
 
 namespace Zphil.ReSharperCli.Formatting;
@@ -58,6 +59,17 @@ internal static class CacheResetFormatter
         "A generation that was not dropped may still be on disk, so the next inspect or cleanup may reopen it rather "
         + "than rebuild the cache from cold.";
 
+    /// <summary>
+    ///     What a reset given a solution filter with no file says of the cache it could not reach.
+    /// </summary>
+    /// <remarks>
+    ///     Said whatever the reset found. Finding nothing would read as a cache that is clean, and a generation
+    ///     filed under the filter's own path, dropped or not, is not the cache of the solution it named.
+    /// </remarks>
+    private const string GoneFilterHint =
+        "A solution filter that no longer exists cannot be followed to its solution, and a cache is filed under "
+        + "the solution: call this tool again with solutionPath set to the solution the filter named.";
+
     public static string Format(CacheResetOutcome outcome)
     {
         List<string> lines = [];
@@ -97,10 +109,23 @@ internal static class CacheResetFormatter
             if (outcome.LeftAlone.Any(NeedsReclaiming)) lines.Add(ReclaimHint);
         }
 
-        // A reset that dropped none has said so above, so it closes with nothing.
-        if (outcome.Dropped.Count > 0) lines.Add(Closing(outcome));
+        if (IsGoneFilter(outcome))
+        {
+            // NothingFound carries the hint itself, ahead of the neighbours.
+            if (outcome.Dropped.Count > 0 || outcome.Failures.Count > 0) lines.Add(GoneFilterHint);
+        }
+        else if (outcome.Dropped.Count > 0)
+        {
+            // A reset that dropped none has said so above, so it closes with nothing.
+            lines.Add(Closing(outcome));
+        }
 
         return string.Join("\n", lines);
+    }
+
+    private static bool IsGoneFilter(CacheResetOutcome outcome)
+    {
+        return !outcome.SolutionFileExists && SolutionFilterFile.IsFilter(outcome.SolutionPath);
     }
 
     /// <summary>Chooses the sentence a reset that dropped something closes with.</summary>
@@ -147,10 +172,13 @@ internal static class CacheResetFormatter
     {
         var opening = $"No ReSharper cache generation for \"{outcome.SolutionPath}\" was found under \"{outcome.CacheHome}\". ";
 
-        // A reclaim that found nothing has nothing to say about a next call either: there is no checkout at
-        // that path to make one.
-        return outcome.SolutionFileExists
-            ? opening + "Nothing to drop, so the next inspect or cleanup builds the cache from cold anyway."
+        if (outcome.SolutionFileExists)
+            return opening + "Nothing to drop, so the next inspect or cleanup builds the cache from cold anyway.";
+
+        // A reclaim that found nothing has nothing to say about a next call: there is no checkout at that path
+        // to make one.
+        return IsGoneFilter(outcome)
+            ? opening + "Nothing to drop. " + GoneFilterHint
             : opening + "Nothing to drop.";
     }
 }

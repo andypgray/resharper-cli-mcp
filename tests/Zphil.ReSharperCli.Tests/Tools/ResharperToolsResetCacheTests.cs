@@ -75,6 +75,60 @@ public sealed class ResharperToolsResetCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task ResetCacheAsync_SolutionFilter_DropsTheCacheOfTheSolutionItNames()
+    {
+        // jb opens the generation of the solution a filter names, so that is the cache a caller working
+        // through the filter means.
+        string ours = CacheHomes.PlantGenerationFor(_cacheHome, _solutionPath);
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), _solutionPath);
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        string result = await tools.ResetCacheAsync(filter, cancellationToken: Ct);
+
+        result.ShouldContain($"Dropped 1 ReSharper cache generation(s) for \"{_solutionPath}\"");
+        Directory.Exists(ours).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ResetCacheAsync_SolutionFilterThatIsGone_SaysToPassTheSolutionAndDropsNothing()
+    {
+        // The solution's file name differs from the filter's only in its extension, so its generation is on the
+        // left-alone list.
+        string theirs = CacheHomes.PlantGenerationFor(_cacheHome, _solutionPath);
+        string gone = _environment.CreateSolutionPath("App.slnf");
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        string result = await tools.ResetCacheAsync(gone, cancellationToken: Ct);
+
+        result.ShouldContain(
+            "Nothing to drop. A solution filter that no longer exists cannot be followed to its solution, and a "
+            + "cache is filed under the solution: call this tool again with solutionPath set to the solution the "
+            + "filter named.\nLeft 1 generation(s) alone");
+        result.ShouldContain($"  - {Path.GetFileName(theirs)}");
+        Directory.Exists(theirs).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ResetCacheAsync_SolutionFilterThatIsGoneWithAGenerationOfItsOwn_DropsThatAndStillSaysToPassTheSolution()
+    {
+        // A generation filed under the filter's own path is one jb never opens through the filter, so dropping
+        // it leaves the cache the caller means where it was.
+        string gone = _environment.CreateSolutionPath("App.slnf");
+        string filtersOwn = CacheHomes.PlantGenerationFor(_cacheHome, gone);
+        string solutions = CacheHomes.PlantGenerationFor(_cacheHome, _solutionPath);
+        JbStubs.AnswerAsHealthyJb(_processRunner);
+        ResharperTools tools = Tools();
+
+        string result = await tools.ResetCacheAsync(gone, cancellationToken: Ct);
+
+        result.ShouldEndWith("call this tool again with solutionPath set to the solution the filter named.");
+        Directory.Exists(filtersOwn).ShouldBeFalse();
+        Directory.Exists(solutions).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ResetCacheAsync_RunsNoJbBeyondTheVersionProbe()
     {
         // A reset is a directory delete, not an analysis. Spending a cold jb run here would double

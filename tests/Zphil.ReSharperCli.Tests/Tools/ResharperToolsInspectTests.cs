@@ -25,6 +25,8 @@ public sealed class ResharperToolsInspectTests : IDisposable
         _environment.PlantSolution("App.sln");
     }
 
+    public static bool OnWindows => OperatingSystem.IsWindows();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -73,8 +75,8 @@ public sealed class ResharperToolsInspectTests : IDisposable
     [Fact]
     public async Task InspectAsync_AbsolutePaths_ReachJbRelative()
     {
-        // jb's --include matches relative paths only, so an absolute path passed through verbatim
-        // would match nothing.
+        // jb's --include matches no absolute path on the solution's own volume, so one passed through
+        // verbatim would match nothing.
         List<string>? inspectArguments = null;
         JbStubs.AnswerAsHealthyJb(
             _processRunner,
@@ -105,6 +107,152 @@ public sealed class ResharperToolsInspectTests : IDisposable
         // jb's own separator is ";", so the two patterns arrive as two.
         inspectArguments.ShouldNotBeNull();
         inspectArguments.ShouldContain("--include=src/**/*.cs;tests/**/*.cs");
+    }
+
+    [Fact]
+    public async Task InspectAsync_AFileWithASemicolonInItsName_IsRefusedBeforeAnyInspection()
+    {
+        // The entry names a real file, so the split keeps it whole, and jb would read it as two other files and
+        // report on those.
+        SolutionFiles.Plant(_environment.CurrentDirectory, "A.cs;B.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.InspectAsync(["A.cs;B.cs"], cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            "The files entry \"A.cs;B.cs\" still holds \";\" after joined paths were split. jb reads \";\" as the "
+            + "separator between include patterns, so the entry cannot reach it as one pattern. Nothing was inspected "
+            + "or cleaned up.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("inspectcode");
+    }
+
+    [Fact]
+    public async Task InspectAsync_AWildcardEntryHoldingANul_IsRefusedBeforeAnyInspection()
+    {
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => tools.InspectAsync(["src/*.cs\0.bak"], cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            "The files entry \"src/*.cs\\0.bak\" holds a NUL character, which cannot be passed on jb's command line. "
+            + "Nothing was inspected or cleaned up.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("inspectcode");
+    }
+
+    [Fact]
+    public async Task InspectAsync_AnEntryThatComesBackIntoACallersFilterDirectory_IsNotRefusedForThatDirectorysSemicolon()
+    {
+        // The ";" is in the directory the entry comes back through, and the pattern jb is sent does not hold it.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "w;x");
+        SolutionFiles.PlantThreeProjects(root);
+        string filter = SolutionFiles.PlantFilter(root, "App.slnx");
+        List<string>? inspectArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"), args => inspectArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        await tools.InspectAsync(["../w;x/A/Foo.cs"], solutionPath: filter, cancellationToken: Ct);
+
+        inspectArguments.ShouldNotBeNull();
+        inspectArguments.ShouldContain("--include=A/Foo.cs");
+    }
+
+    [Fact]
+    public async Task InspectAsync_ABracketedPathOutsideACallersFilterDirectory_IsNotCalledMissing()
+    {
+        // Through the filter jb is sent the whole path, bracket included, which it can match to another file.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "repo[1]");
+        SolutionFiles.PlantThreeProjects(Path.Combine(root, "app"));
+        string filter = SolutionFiles.PlantFilter(Path.Combine(root, "app"), "App.slnx");
+        string entry = Path.Combine(root, "A", "Gone.cs");
+        string belowTheDrive = entry[Path.GetPathRoot(entry)!.Length..].Replace('\\', '/');
+        List<string>? inspectArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"), args => inspectArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        string result = await tools.InspectAsync([entry], solutionPath: filter, cancellationToken: Ct);
+
+        inspectArguments.ShouldNotBeNull();
+        inspectArguments.ShouldContain("--include=**/" + belowTheDrive);
+        result.ShouldBe("No issues found.");
+    }
+
+    [Fact]
+    public async Task InspectAsync_ABracketedPathOutsideTheSolutionDirectory_IsCalledMissing()
+    {
+        // Relative to the solution the path is without the bracket, so what jb is sent names one file.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "repo[1]");
+        string solution = SolutionFiles.PlantThreeProjects(Path.Combine(root, "app"));
+        List<string>? inspectArguments = null;
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"), args => inspectArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        string result = await tools.InspectAsync([Path.Combine(root, "A", "Gone.cs")], solutionPath: solution, cancellationToken: Ct);
+
+        inspectArguments.ShouldNotBeNull();
+        inspectArguments.ShouldContain("--include=../A/Gone.cs");
+        result.ShouldStartWith("NOTE: 1 of the 1 files entry(s) named no file");
+    }
+
+    [Fact]
+    public async Task InspectAsync_AnAbsoluteWildcardBelowADirectoryWithASemicolonInItsName_ReachesJbAsOnePattern()
+    {
+        // Split at the ";", the pieces would reach jb as two patterns, neither of them the one asked for.
+        string root = Path.Combine(_environment.CreateTempDirectory(), "work;v2");
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        List<string>? inspectArguments = null;
+        JbStubs.AnswerAsHealthyJb(
+            _processRunner,
+            Fixtures.ReadSarif("empty-runs.json"),
+            args => inspectArguments = [.. args]);
+        ResharperTools tools = Tools();
+
+        await tools.InspectAsync([Path.Combine(root, "A", "*.cs")], solutionPath: solution, cancellationToken: Ct);
+
+        inspectArguments.ShouldNotBeNull();
+        inspectArguments.ShouldContain("--include=A/*.cs");
+    }
+
+    [Fact]
+    public async Task InspectAsync_AnAbsoluteWildcardWithAParentSegmentAfterAWildcard_IsRefusedBeforeAnyInspection()
+    {
+        // Relative to the solution the entry is every C# file the solution loads.
+        string root = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        string entry = root + "/Missing*/../**/*.cs";
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.InspectAsync([entry], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            $"The files entry \"{entry}\" cannot be passed to jb exactly (it has a \"..\" after a wildcard): the pattern "
+            + "jb would be given for it, \"**/*.cs\", could match files it does not name. Nothing was inspected or "
+            + "cleaned up. Rewrite the entry or leave it out.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("inspectcode");
+    }
+
+    [Fact(Skip = "Windows reads a backslash as a separator, so no file name holds one.", SkipWhen = nameof(OnWindows))]
+    public async Task InspectAsync_AFileWithABackslashInItsNameGivenByItsAbsolutePath_IsRefusedBeforeAnyInspection()
+    {
+        // Its pattern names the other file.
+        string root = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        SolutionFiles.Plant(root, "A/src/A.cs");
+        string entry = SolutionFiles.Plant(root, @"A/src\A.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("empty-runs.json"));
+        ResharperTools tools = Tools();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() =>
+            tools.InspectAsync([entry], solutionPath: solution, cancellationToken: Ct));
+
+        exception.Message.ShouldBe(
+            $"The files entry \"{entry}\" cannot be passed to jb exactly (a \"\\\" in its path would reach jb as \"/\"): "
+            + "the pattern jb would be given for it, \"A/src/A.cs\", could match files it does not name. Nothing was "
+            + "inspected or cleaned up. Rewrite the entry or leave it out.");
+        await _processRunner.DidNotReceive().AnyJbRunOf("inspectcode");
     }
 
     [Fact]
@@ -590,6 +738,23 @@ public sealed class ResharperToolsInspectTests : IDisposable
     }
 
     [Fact]
+    public async Task InspectAsync_ReportThroughASolutionFilter_NamesTheFilterInItsHeaderAndItsFileName()
+    {
+        // The findings are those of the projects the filter loads, so a report naming the solution would claim
+        // more than was analysed.
+        string solutionPath = _environment.PlantSolution("Filtered.sln");
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), solutionPath, "Team.slnf");
+        JbStubs.AnswerAsHealthyJb(_processRunner, Fixtures.ReadSarif("inspect-sample.json"));
+        ResharperTools tools = Tools(_environment.CreateTempDirectory());
+
+        string result = await tools.InspectAsync(report: InspectReport.Markdown, solutionPath: filter, cancellationToken: Ct);
+
+        string report = ShouldNameAReportFile(result);
+        Path.GetFileName(report).ShouldStartWith("Team-inspect-");
+        File.ReadAllText(report).ShouldContain($"- Solution: {filter}\n");
+    }
+
+    [Fact]
     public async Task InspectAsync_DetailValueThatIsNoMember_FailsBeforeSpendingAJbRun()
     {
         // Unreachable through the binder, which rejects anything not a member by name. It is
@@ -601,7 +766,7 @@ public sealed class ResharperToolsInspectTests : IDisposable
         await Should.ThrowAsync<ArgumentOutOfRangeException>(() => tools.InspectAsync(detail: (InspectDetail)99, cancellationToken: Ct));
 
         // And it fails ahead of the analysis, so a bad argument never costs the minutes a run does.
-        await _processRunner.DidNotReceive().AnyRunWith(args => args != null && JbStubs.IsRunOf(args, "inspectcode"));
+        await _processRunner.DidNotReceive().AnyJbRunOf("inspectcode");
     }
 
     [Fact]

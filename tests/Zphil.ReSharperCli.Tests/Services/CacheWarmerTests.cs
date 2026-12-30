@@ -447,6 +447,25 @@ public sealed class CacheWarmerTests : IDisposable
     }
 
     [Fact]
+    public async Task Start_ThroughASolutionFilterOverAColdCache_ReportsAPartialPassRatherThanAWarmedCache()
+    {
+        // JB_SOLUTION_PATH names a filter, so jb exits cleanly having loaded some of the projects. The next
+        // call reads this cache as part-built, and a summary reading "Warmed" would contradict it.
+        string filter = SolutionFiles.PlantFilter(_environment.CreateTempDirectory(), _solutionPath);
+        _environment.SetVariable("JB_SOLUTION_PATH", filter);
+        using CacheWarmer warmer = BuildWarmer();
+
+        warmer.Start();
+        await warmer.Finished.WaitAsync(Generous, Ct);
+
+        _probe.Runs.ShouldHaveSingleItem().ShouldContain(filter);
+        warmer.Outcome.ShouldBe(WarmUpOutcome.Partial);
+        JbCacheState state = JbCacheState.Read(_solutionPath, _cacheHome, false, JbStubs.Version, null, NullLogger.Instance);
+        state.Kind.ShouldBe(JbCacheKind.PartBuilt);
+        _logs.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task Start_AToolCallReclaimingTheGeneration_ReportsCancelledRatherThanSkipped()
     {
         // A pass held mid-analysis. Only a foreground call through the runner the warmer is wired

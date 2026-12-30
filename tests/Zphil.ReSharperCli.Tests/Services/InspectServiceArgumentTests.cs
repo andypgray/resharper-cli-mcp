@@ -67,6 +67,99 @@ public sealed class InspectServiceArgumentTests
     }
 
     [Fact]
+    public void BuildArguments_CallersFilter_RunsJbAgainstTheFilter()
+    {
+        List<string> arguments = InspectService.BuildArguments(
+            Configs.With(SolutionPath, CacheHome, solutionFilterPath: "/sln/Team.slnf"), OutputFile, null, InspectSeverity.Warning);
+
+        arguments.ShouldBe(
+        [
+            "inspectcode",
+            "/sln/Team.slnf",
+            "-o=/tmp/out/results.json",
+            "--severity=WARNING",
+            "--swea",
+            "--no-build",
+            "--absolute-paths",
+            "--caches-home=/cache"
+        ]);
+    }
+
+    [Fact]
+    public void BuildArguments_FileOutsideACallersFilter_AnchorsTheIncludeOnTheWholePath()
+    {
+        // jb matches no ../ path through a filter.
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string solution = Path.Combine(root, "repo", "App.slnx");
+        string filter = Path.Combine(root, "filters", "Team.slnf");
+        string file = Path.Combine(root, "repo", "A", "Foo.cs");
+
+        List<string> arguments = InspectService.BuildArguments(
+            Configs.With(solution, CacheHome, solutionFilterPath: filter), OutputFile, [file], InspectSeverity.Warning);
+
+        arguments.ShouldContain("--include=**/repo/A/Foo.cs");
+    }
+
+    [Fact]
+    public void BuildArguments_EntryThatClimbsOutOfACallersFilterAndBack_IsSpeltBelowIt()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string solution = Path.Combine(root, "repo", "App.slnx");
+        string filter = Path.Combine(root, "repo", "filters", "Team.slnf");
+
+        List<string> arguments = InspectService.BuildArguments(
+            Configs.With(solution, CacheHome, solutionFilterPath: filter), OutputFile, ["../filters/src/A.cs"], InspectSeverity.Warning);
+
+        arguments.ShouldContain("--include=src/A.cs");
+    }
+
+    [Theory]
+    [InlineData("../filters/Missing*/../**/*.cs", "it has a \"..\" after a wildcard")]
+    // Drive-relative on Windows, where it is passed as it is written, and absolute elsewhere.
+    [InlineData("/src/*/../A.cs", "it has a \"..\" after a wildcard")]
+    [InlineData("../filters/A.cs;Missing.cs", "jb reads \";\" as the separator between patterns")]
+    [InlineData("A.cs;Missing.cs", "jb reads \";\" as the separator between patterns")]
+    public void BuildArguments_EntryACallersFilterCannotCarryExactly_IsRefused(string entry, string reason)
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string solution = Path.Combine(root, "repo", "App.slnx");
+        string filter = Path.Combine(root, "repo", "filters", "Team.slnf");
+        ResolvedConfig config = Configs.With(solution, CacheHome, solutionFilterPath: filter);
+
+        var exception = Should.Throw<UserErrorException>(() => InspectService.BuildArguments(
+            config, OutputFile, ["src/A.cs", entry], InspectSeverity.Warning));
+
+        exception.Message.ShouldBe(
+            $"The following files entries cannot be passed to jb exactly through the solution filter \"{filter}\":\n"
+            + $"  - {entry} ({reason})\n"
+            + "jb could match files they do not name, so nothing was inspected or cleaned up. Rewrite those entries or leave them out.");
+    }
+
+    [Fact]
+    public void BuildArguments_WildcardBeforeAParentSegmentWithoutACallersFilter_IsPassedAsWritten()
+    {
+        // Against the solution itself a relative entry is not respelt, so there is nothing to refuse.
+        List<string> arguments = InspectService.BuildArguments(
+            Configs.Bare(SolutionPath, CacheHome), OutputFile, ["Missing*/../**/*.cs"], InspectSeverity.Warning);
+
+        arguments.ShouldContain("--include=Missing*/../**/*.cs");
+    }
+
+    [Fact]
+    public void BuildArguments_FileBelowACallersFilter_StaysRelative()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string solution = Path.Combine(root, "repo", "App.slnx");
+        string filter = Path.Combine(root, "repo", "Team.slnf");
+        string file = Path.Combine(root, "repo", "A", "Foo.cs");
+
+        List<string> arguments = InspectService.BuildArguments(
+            Configs.With(solution, CacheHome, solutionFilterPath: filter), OutputFile, [file], InspectSeverity.Warning);
+
+        arguments.ShouldContain("--include=A/Foo.cs");
+    }
+
+    [Fact]
     public void BuildArguments_EmptyFiles_OmitsIncludeFlag()
     {
         List<string> arguments = InspectService.BuildArguments(Configs.Bare(SolutionPath, CacheHome), OutputFile, [], InspectSeverity.Warning);

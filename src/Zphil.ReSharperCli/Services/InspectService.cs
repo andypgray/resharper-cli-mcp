@@ -90,7 +90,7 @@ internal sealed class InspectService(JbRunner jbRunner)
         List<string> arguments =
         [
             "inspectcode",
-            config.SolutionPath,
+            config.TargetPath,
             $"{OutputArgumentPrefix}{outputFile}",
             $"--severity={severity.ToJbToken()}",
             "--swea",
@@ -98,7 +98,15 @@ internal sealed class InspectService(JbRunner jbRunner)
             "--absolute-paths"
         ];
 
-        if (files is { Count: > 0 }) arguments.Add(JbRunner.IncludeArgument(files, config.SolutionDirectory));
+        if (files is { Count: > 0 })
+        {
+            // Thrown before jb starts, so the refusal costs the caller no run.
+            string? callersFilter = config.SolutionFilterPath;
+            if (callersFilter is not null) FilePathList.ThrowIfRespeltInexactly(files, callersFilter);
+
+            string include = JbRunner.IncludeArgument(files, config.SolutionDirectory, callersFilter is not null);
+            arguments.Add(include);
+        }
 
         JbRunner.AppendConfigArguments(arguments, config);
 

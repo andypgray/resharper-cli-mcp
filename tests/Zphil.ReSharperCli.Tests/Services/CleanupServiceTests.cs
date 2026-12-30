@@ -39,6 +39,8 @@ public sealed class CleanupServiceTests : IDisposable
         _service = new CleanupService(JbRunners.Create(_processRunner), _filter, NullLogger<CleanupService>.Instance);
     }
 
+    public static bool OnWindows => OperatingSystem.IsWindows();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose()
@@ -132,8 +134,8 @@ public sealed class CleanupServiceTests : IDisposable
     [Fact]
     public async Task RunAsync_AbsolutePath_ReachesJbAsARelativeIncludePattern()
     {
-        // Through the service that builds the argument. jb's --include takes relative paths only,
-        // so an absolute one is an Ant pattern matched against the solution model that can never hit.
+        // Through the service that builds the argument. jb matches --include against the solution model,
+        // where an absolute path on the solution's own volume can never hit.
         string absolute = SolutionFiles.Plant(_solutionDirectory, "src/A.cs", "x");
         List<string>? arguments = null;
         _processRunner
@@ -173,6 +175,178 @@ public sealed class CleanupServiceTests : IDisposable
         arguments[1].ShouldBe(filterPath);
         arguments.ShouldContain($"--include={FilePathList.ToFilterIncludePattern("A/Foo.cs", root)}");
         File.Exists(filterPath).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_AbsoluteEntryWhoseBracketAParentSegmentLeaves_IsHashedAndSentThroughTheFilterWithoutTheBracket()
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(false);
+        string entry = root + "/x[1]/../A/Foo.cs";
+        string filterPath = _filter.PathFor(config.SolutionPath, config.CacheHome);
+        List<string> arguments = [];
+        _processRunner
+            .AnyRunOf("jb")
+            .Returns(call =>
+            {
+                arguments.AddRange(call.Arguments());
+                return JbStubs.Success;
+            });
+
+        CleanupOutcome outcome = await _service.RunAsync(config, [entry], CleanupService.DefaultProfile, Ct);
+
+        outcome.ShouldSatisfyAllConditions(
+            result => result.Entries.ShouldBe([new CleanupEntry(entry, CleanupFileStatus.Unchanged)]),
+            _ => arguments.ShouldContain(filterPath),
+            _ => arguments.ShouldContain($"--include={FilePathList.ToFilterIncludePattern("A/Foo.cs", root)}"));
+    }
+
+    [Fact]
+    public async Task RunAsync_FileInASolutionBelowADirectoryWithABracketInItsName_SendsJbTheSolutionAndARelativePattern()
+    {
+        // Through the server's filter the file would be spelt by its whole path, bracket included.
+        (_, ResolvedConfig config) = PlantThreeProjects(false, "repo[1]");
+        List<string>? arguments = null;
+        _processRunner
+            .AnyRunOf("jb")
+            .Returns(call =>
+            {
+                arguments = [.. call.Arguments()];
+                return JbStubs.Success;
+            });
+
+        await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        arguments.ShouldNotBeNull().ShouldSatisfyAllConditions(
+            sent => sent[1].ShouldBe(config.SolutionPath),
+            sent => sent.ShouldContain("--include=A/Foo.cs"));
+    }
+
+    [Fact]
+    public async Task RunAsync_FileOutsideACallersFilter_RefusesNamingTheFileAndTheSolutionBeforeJbRuns()
+    {
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(false);
+        string filterDirectory = _environment.CreateTempDirectory();
+        string filter = SolutionFiles.PlantFilter(filterDirectory, solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        string outside = Path.Combine(root, "A", "Foo.cs");
+        byte[] before = await File.ReadAllBytesAsync(outside, Ct);
+        SolutionFiles.Plant(filterDirectory, "Inside.cs");
+        StubJbRunning(() => File.WriteAllText(outside, "cleaned"));
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(
+            config, [outside, "Inside.cs"], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldBe(
+            $"resharper_cleanup cannot name the following files to jb exactly through the solution filter \"{filter}\", "
+            + "because, as they are spelt, they are outside its directory:\n"
+            + $"  - {outside}\n"
+            + $"Pass the solution \"{config.SolutionPath}\" as solutionPath instead, or use a filter stored at or above the files.");
+        await _processRunner.DidNotReceive().AnyRun();
+        (await File.ReadAllBytesAsync(outside, Ct)).ShouldBe(before);
+    }
+
+    [Theory]
+    [InlineData("A/Foo.cs")]
+    // Out of the filter's directory and back, which jb matches only as the path below it.
+    [InlineData("A/../../{0}/A/Foo.cs")]
+    public async Task RunAsync_FileBelowACallersFilter_SendsJbTheFilterAndARelativePattern(string entry)
+    {
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(false);
+        string filter = SolutionFiles.PlantFilter(root, solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        List<string>? arguments = null;
+        _processRunner
+            .AnyRunOf("jb")
+            .Returns(call =>
+            {
+                arguments = [.. call.Arguments()];
+                return JbStubs.Success;
+            });
+
+        string file = string.Format(entry, Path.GetFileName(root));
+        await _service.RunAsync(config, [file], CleanupService.DefaultProfile, Ct);
+
+        arguments.ShouldNotBeNull();
+        arguments[1].ShouldBe(filter);
+        arguments.ShouldContain("--include=A/Foo.cs");
+    }
+
+    [Fact]
+    public async Task RunAsync_WildcardOutsideACallersFilter_IsRefusedToo()
+    {
+        // The missing-file check skips a wildcard, so the refusal cannot depend on it.
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(false);
+        string filter = SolutionFiles.PlantFilter(Path.Combine(root, "filters"), solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        StubExit(0);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(
+            config, ["../**/*.cs"], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldBe(
+            $"resharper_cleanup cannot name the following files to jb exactly through the solution filter \"{filter}\", "
+            + "because, as they are spelt, they are outside its directory:\n"
+            + "  - ../**/*.cs\n"
+            + $"Pass the solution \"{config.SolutionPath}\" as solutionPath instead, or use a filter stored at or above the files.");
+        await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Theory]
+    // Resolved, the pattern is **/*.cs, which matches every loaded file.
+    [InlineData("../filters/Missing*/../**/*.cs", "it has a \"..\" after a wildcard")]
+    // One file on disk, which jb would read as the two patterns A.cs and Missing.cs.
+    [InlineData("../filters/A.cs;Missing.cs", "jb reads \";\" as the separator between patterns")]
+    [InlineData("A.cs;Missing.cs", "jb reads \";\" as the separator between patterns")]
+    public async Task RunAsync_EntryACallersFilterCannotCarryExactly_IsRefusedBeforeJbRuns(string entry, string reason)
+    {
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(false);
+        string filter = SolutionFiles.PlantFilter(Path.Combine(root, "filters"), solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        SolutionFiles.Plant(root, "filters/A.cs");
+        SolutionFiles.Plant(root, "filters/A.cs;Missing.cs");
+        StubExit(0);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(
+            config, ["A.cs", entry], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldBe(
+            $"The following files entries cannot be passed to jb exactly through the solution filter \"{filter}\":\n"
+            + $"  - {entry} ({reason})\n"
+            + "jb could match files they do not name, so nothing was inspected or cleaned up. Rewrite those entries or leave them out.");
+        await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Fact(Skip = "Only Windows has drive-relative paths.", SkipUnless = nameof(OnWindows))]
+    public async Task RunAsync_DriveRelativeEntryWithAParentSegmentAfterAWildcard_IsRefusedBeforeJbRuns()
+    {
+        // Elsewhere the same text is an absolute path outside the filter's directory, which is refused as that.
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(false);
+        string filter = SolutionFiles.PlantFilter(Path.Combine(root, "filters"), solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        StubExit(0);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(
+            config, ["/src/*/../A.cs"], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldContain("  - /src/*/../A.cs (it has a \"..\" after a wildcard)\n");
+        await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Fact(Skip = "Windows reads a backslash as a separator, so no file name holds one.", SkipWhen = nameof(OnWindows))]
+    public async Task RunAsync_FileNameHoldingABackslashThroughACallersFilter_IsRefusedBeforeJbRuns()
+    {
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(false);
+        string filter = SolutionFiles.PlantFilter(Path.Combine(root, "filters"), solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        SolutionFiles.Plant(root, "filters/src/A.cs");
+        SolutionFiles.Plant(root, @"filters/src\A.cs");
+        StubExit(0);
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(
+            config, [@"../filters/src\A.cs"], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldContain(@"  - ../filters/src\A.cs (");
+        await _processRunner.DidNotReceive().AnyRun();
     }
 
     [Fact]
@@ -286,6 +460,25 @@ public sealed class CleanupServiceTests : IDisposable
         exception.Message.ShouldContain(
             "This cleanup loaded the whole solution because \"src/**/*.cs\" is a wildcard, which only jb can expand. "
             + "A call that names its files can load only their projects and the projects those reference. ");
+    }
+
+    [Fact]
+    public async Task RunAsync_ColdCleanupThroughTheCallersSolutionFilterHitsTheCap_SaysTheFilterSetWhatItLoaded()
+    {
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(true);
+        string filter = SolutionFiles.Plant(root, "Only.slnf", """{"solution":{"path":"App.slnx","projects":["A/A.csproj"]}}""");
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        _processRunner
+            .AnyRunOf("jb")
+            .ThrowsAsync(new ProcessTimeoutException("'jb' timed out."));
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldContain(
+            "A run that long is almost always a cold ReSharper cache. This cleanup ran against a solution filter and "
+            + "loaded every project it selects, so scoping the next call with `files` will not help. The cache keeps "
+            + "most of what this run built");
+        exception.Message.ShouldNotContain("whole solution");
     }
 
     [Fact]
@@ -428,6 +621,58 @@ public sealed class CleanupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_AbsolutePathBelowADirectoryWithABracketInItsName_IsHashedAndReadAsTheFileItNames()
+    {
+        // The bracket is in the solution directory's name and not in the path relative to it, so the absolute
+        // spelling names the file the relative spelling names: both are hashed, and the file is read once.
+        (string root, ResolvedConfig config) = PlantThreeProjects(true, "repo[1]");
+        StubJbRunning(() => File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned"));
+        string[] files = [Path.GetFullPath("A/Foo.cs", config.SolutionDirectory), "A/Foo.cs"];
+        CleanupEntry[] expected = [new(files[0], CleanupFileStatus.Changed), new("A/Foo.cs", CleanupFileStatus.Changed)];
+
+        CleanupOutcome outcome = await _service.RunAsync(config, files, CleanupService.DefaultProfile, Ct);
+
+        outcome.ShouldSatisfyAllConditions(
+            result => result.Entries.ShouldBe(expected),
+            result => ShouldBeSharedOnly(result, files[0], CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]),
+            result => result.SharedCompile.NotChecked.ShouldBe(0));
+    }
+
+    [Fact]
+    public async Task RunAsync_AbsolutePathBelowADirectoryWithABracketInItsNameLeftAsItWas_ClassifiesUnchanged()
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(false, "repo[1]");
+        string absolute = Path.Combine(root, "A", "Foo.cs");
+        StubExit(0);
+
+        CleanupOutcome outcome = await _service.RunAsync(config, [absolute], CleanupService.DefaultProfile, Ct);
+
+        outcome.Entries.ShouldBe([new CleanupEntry(absolute, CleanupFileStatus.Unchanged)]);
+    }
+
+    [Theory]
+    [InlineData("""{"solution":{"path":"OnlyA.slnx","projects":[]}}""")]
+    [InlineData("{}")]
+    public async Task RunAsync_FilterRewrittenWhileJbRuns_ReadsTheProjectsOfTheSolutionTheRunWasAgainst(string rewritten)
+    {
+        // The solution the first row's filter turns to compiles the file once, so reading it would drop the note.
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(true);
+        SolutionFiles.PlantSlnx(root, "OnlyA.slnx", "A/A.csproj");
+        string filter = SolutionFiles.PlantFilter(root, solutionConfig.SolutionPath);
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        StubJbRunning(() =>
+        {
+            File.WriteAllText(filter, rewritten);
+            File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned");
+        });
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+        outcome.SharedCompile.SolutionBehindFilter.ShouldBe(solutionConfig.SolutionPath);
+    }
+
+    [Fact]
     public async Task RunAsync_SolutionWhoseProjectsCannotBeRead_CountsTheFileUncheckedWithoutAWarning()
     {
         // The class's own App.sln is empty, so it lists no projects.
@@ -473,6 +718,20 @@ public sealed class CleanupServiceTests : IDisposable
         outcome.SharedCompile.NotChecked.ShouldBe(1);
         logs.ShouldHaveSingleLineWith("FirstUnread").Property("FirstUnread").ShouldBeOfType<string>()
             .ShouldContain("V.vbproj declares Compile Include \"%00.vb\", which does not resolve to a path (Null character in path");
+    }
+
+    [Fact]
+    public async Task RunAsync_SolutionIsAFilter_ReadsEveryProjectOfTheSolutionItNames()
+    {
+        (string root, ResolvedConfig solutionConfig) = PlantThreeProjects(true);
+        string filter = SolutionFiles.Plant(root, "Only.slnf", """{"solution":{"path":"App.slnx","projects":["A/A.csproj"]}}""");
+        ResolvedConfig config = solutionConfig with { SolutionFilterPath = filter };
+        StubJbRunning(() => File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned"));
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+        outcome.SharedCompile.SolutionBehindFilter.ShouldBe(Path.GetFullPath(solutionConfig.SolutionPath));
     }
 
     [Fact]

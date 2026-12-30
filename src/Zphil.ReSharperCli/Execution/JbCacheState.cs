@@ -16,7 +16,10 @@ internal enum JbCacheKind
     /// <summary>A generation <c>CacheTransplanter</c> had just copied from a sibling checkout.</summary>
     Seeded,
 
-    /// <summary>A generation no run ever finished against: the remnant of a killed run.</summary>
+    /// <summary>
+    ///     A generation whose warm marker is missing or cannot be read, so no whole-solution run is on record for
+    ///     it. The ways a marker comes to be missing are on <see cref="JbWarmMarker" />.
+    /// </summary>
     PartBuilt,
 
     /// <summary>A generation another <c>jb</c> build left warm, which this build rebuilds in place.</summary>
@@ -40,8 +43,8 @@ internal enum JbCacheKind
 ///         Every reading is best effort and none of them can fail the run they describe: a cache home this
 ///         server cannot enumerate reports <see cref="Unreadable" /> and the run proceeds as it would have.
 ///         The readings are taken together because it is their combination that means something: a
-///         generation with no warm marker beside it is the part-built remnant of a killed run, which is
-///         neither warm nor quite cold.
+///         generation with no warm marker beside it reads as part-built, which is neither warm nor quite cold,
+///         unless it was just seeded.
 ///     </para>
 /// </remarks>
 /// <param name="Generations">
@@ -74,8 +77,8 @@ internal enum JbCacheKind
 /// </param>
 /// <param name="ComparableRun">
 ///     The subcommand whose recorded figures the run about to start is comparable with, and under which its own
-///     is recorded, or <see langword="null" /> when no run predicts it, as for a cleanup through a solution
-///     filter, whose projects differ from call to call.
+///     is recorded, or <see langword="null" /> when no run predicts it, as for a run through a solution filter,
+///     which loads some of the solution's projects.
 /// </param>
 internal sealed record JbCacheState(
     IReadOnlyList<string>? Generations,

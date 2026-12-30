@@ -109,6 +109,12 @@ internal readonly record struct VolumeRoot(string Location, int MountDepth);
 ///         A second limit is accepted: a mount outside <see cref="VolumeRoots" /> that removes its own mount
 ///         point when it goes lists as a deleted checkout does and reads as gone, at the same cost.
 ///     </para>
+///     <para>
+///         A third limit is accepted: a live checkout whose solution file has the gone one's name, and whose
+///         path collides with the gone one's in <c>jb</c>'s 32-bit hash, shares its generation. The walk above
+///         protects only a case variant, so the generation is deleted while the live checkout uses it, at
+///         the same cost.
+///     </para>
 /// </remarks>
 internal static class GoneCheckoutProof
 {

@@ -12,9 +12,9 @@ namespace Zphil.ReSharperCli.Services;
 ///     </para>
 ///     <para>
 ///         It carries no <see cref="Execution.ProcessResult" />: <see cref="JbRunner" />'s spawn owns the
-///         exit-code-zero predicate that decides whether the warm marker is stamped, so naming
-///         <see cref="Completed" /> apart from <see cref="Failed" /> restates that decision rather than letting
-///         a caller make it again, and leaves the caller a total switch instead of a null check.
+///         predicate that decides whether the warm marker is stamped, so naming <see cref="Completed" /> apart from
+///         <see cref="Partial" /> and <see cref="Failed" /> restates that decision rather than letting a caller
+///         make it again, and leaves the caller a total switch instead of a null check.
 ///     </para>
 /// </remarks>
 internal enum SpeculativeRunOutcome
@@ -30,6 +30,13 @@ internal enum SpeculativeRunOutcome
     ///     stamp that fails still ends here, so this outcome does not prove that the marker was written.
     /// </summary>
     Completed,
+
+    /// <summary>
+    ///     <c>jb</c> exited zero through a solution filter, over a cache the run did not find warm and leave
+    ///     unchanged. It loaded some of the solution's projects, so it stamped no warm marker and the cache
+    ///     generation is not known to be warm.
+    /// </summary>
+    Partial,
 
     /// <summary>
     ///     <c>jb</c> exited non-zero. Reported rather than thrown, because speculative work has no channel to

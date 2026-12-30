@@ -27,6 +27,14 @@ public sealed class ServerInstructionsTests
     }
 
     [Fact]
+    public void Text_NamesTheConditionTheBuildFirstNoteReports()
+    {
+        // The sentence that sends an agent to the note names what the note reports, a file that may be compiled
+        // twice, which is a superset of the files that are.
+        ServerInstructions.Text.ShouldContain("the NOTE marks a result with a file more than one project may compile.");
+    }
+
+    [Fact]
     public void Text_SignpostsBothGuideResources()
     {
         // The detailed config and setup models live in on-demand resources; the instructions only point at

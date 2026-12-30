@@ -265,8 +265,11 @@ internal sealed class ResharperTools(
         CleanupOutcome outcome = await cleanupService.RunAsync(
             config, paths, profile, cancellationToken, onProgress);
 
+        // In reading order, as inspect's preambles are: what was dropped before the run, then what the run's own
+        // result means for the build. Each can be empty.
         string banner = ConfigWarningBanner.For(config.Warnings)
-                        + ConfigWarningBanner.ForUnreadSettings(config.CleanupProfileFailure);
+                        + ConfigWarningBanner.ForUnreadSettings(config.CleanupProfileFailure)
+                        + SharedCompileNote.For(outcome.SharedCompile);
 
         // No detail parameter here, though the plumbing is shared: what this ladder reduces is a status
         // line per file, over the list the caller supplied and can therefore already shorten itself.

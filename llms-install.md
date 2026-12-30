@@ -187,9 +187,10 @@ runs against the same cache are several times faster. A fresh clone or worktree 
 because the cache is keyed to the solution's absolute path.
 
 Each run is capped at 10 minutes, and `RESHARPER_MCP_TIMEOUT_SECS` moves that cap. If a cold
-analysis needs longer than the cap, raise it rather than narrowing the call: `jb` analyses the whole
+inspection needs longer than the cap, raise it rather than narrowing the call: `jb` analyses the whole
 solution whatever the report is scoped to, so a narrower `files` argument decides what is reported,
-not how much is analysed.
+not how much is analysed. A cleanup that names its files can load only their projects and the projects
+those reference, so narrowing a cleanup can shorten it.
 
 The server publishes a `resharper://guides/setup` resource covering all of this at troubleshooting
 depth. An agent that cannot find `jb` or the solution, hits the cap, or gets a shortened response

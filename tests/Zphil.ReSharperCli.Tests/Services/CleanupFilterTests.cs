@@ -36,6 +36,7 @@ public sealed class CleanupFilterTests : IDisposable
         // The filter names the solution by its absolute path, so it can live anywhere, and each project
         // as the solution spells it.
         SolutionFilterPlan filter = scope.Filter.ShouldNotBeNull(scope.SolutionWideBecause);
+        scope.Cause.ShouldBeNull();
         filter.Path.ShouldBe(_filter.PathFor(solution, config.CacheHome));
         filter.ProjectCount.ShouldBe(2);
         filter.SolutionProjectCount.ShouldBe(3);
@@ -47,32 +48,45 @@ public sealed class CleanupFilterTests : IDisposable
     }
 
     [Theory]
-    [InlineData("switched off", "RESHARPER_MCP_CLEANUP_FILTER is off")]
-    [InlineData("already a filter", "the solution is already a solution filter")]
-    [InlineData("wildcard", "\"A/*.cs\" is a wildcard, which only jb can expand")]
-    [InlineData("no owner", "\"Loose.cs\": no project of the solution is in a directory above it")]
-    [InlineData("two owners", "holds 2 of the solution's projects, so which one owns it is ambiguous")]
-    [InlineData("unreadable solution", "the solution file could not be read")]
-    [InlineData("unreadable reference", "references a project as \"$(Root)/B/B.csproj\"")]
-    [InlineData("every project", "the files' projects and their references are all 2 of the solution's projects")]
-    [InlineData("linked", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/Foo.cs\"")]
-    [InlineData("linked by glob", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/**/*.cs\"")]
-    [InlineData("conditional prefix", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../$(Prefix)A/Foo.cs\"")]
-    [InlineData("compile remove", "\"A/Foo.cs\": A/A.csproj may not compile it as its directory implies, through Compile Remove \"Foo.cs\"")]
-    [InlineData("compile update", "\"A/Foo.cs\": A/A.csproj may not compile it as its directory implies, through Compile Update \"Foo.cs\"")]
-    [InlineData("default items off", "\"A/Foo.cs\": A/A.csproj sets EnableDefaultCompileItems to \"false\", so its directory may not say what it compiles")]
-    [InlineData("non-SDK owner", "\"A/Foo.cs\": A/A.csproj is not an SDK project, so only its own item list says what it compiles")]
-    [InlineData("nested under another project", "\"A/Foo.cs\": Root.csproj is in a directory above A/A.csproj, so its default items may compile it too")]
-    [InlineData("unreadable other project", "C.csproj could not be read (")]
-    [InlineData("unevaluable include", "C.csproj declares Compile Include \"@(Shared)\", which needs MSBuild to evaluate")]
-    [InlineData("escaped link", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/Foo%2Ecs\"")]
-    [InlineData("hooked targets file", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/Foo.cs\"")]
-    [InlineData("default items cleared", "\"A/Foo.cs\": A/A.csproj sets EnableDefaultCompileItems to \"\", so its directory may not say what it compiles")]
-    [InlineData("package import", "C.csproj imports \"$(NuGetPackageRoot)x/build/x.targets\" from the package folder, which is not read")]
-    [InlineData("razor file", "\"A/Counter.razor\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner")]
-    [InlineData("vb file under a C# project", "\"A/Foo.vb\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner")]
-    [InlineData("F# owner", "\"A/Foo.cs\": A/A.fsproj is not a C# or Visual Basic project, whose default Compile items are the only ones read")]
-    public void Decide_NoFilterCouldNarrowIt_RunsSolutionWideSayingWhy(string shape, string reason)
+    [InlineData("switched off", "RESHARPER_MCP_CLEANUP_FILTER is off", nameof(SolutionWideCause.Standing))]
+    [InlineData("already a filter", "the solution is already a solution filter", nameof(SolutionWideCause.SolutionFilter))]
+    [InlineData("wildcard", "\"A/*.cs\" is a wildcard, which only jb can expand", nameof(SolutionWideCause.Wildcard))]
+    [InlineData("no owner", "\"Loose.cs\": no project of the solution is in a directory above it", nameof(SolutionWideCause.File))]
+    [InlineData("two owners", "holds 2 of the solution's projects, so which one owns it is ambiguous", nameof(SolutionWideCause.File))]
+    [InlineData("unreadable solution", "the solution file could not be read", nameof(SolutionWideCause.Unread))]
+    [InlineData("unreadable reference", "references a project as \"$(Root)/B/B.csproj\"", nameof(SolutionWideCause.Unread))]
+    [InlineData(
+        "reference through a Configuration its project sets",
+        "A.csproj references a project as \"../$(Configuration)/B.csproj\", which needs MSBuild to evaluate",
+        nameof(SolutionWideCause.Unread))]
+    [InlineData("every project", "the files' projects and their references are all 2 of the solution's projects", nameof(SolutionWideCause.EveryProject))]
+    [InlineData("linked", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/Foo.cs\"", nameof(SolutionWideCause.File))]
+    [InlineData("linked by glob", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/**/*.cs\"", nameof(SolutionWideCause.File))]
+    [InlineData("conditional prefix", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../$(Prefix)A/Foo.cs\"", nameof(SolutionWideCause.File))]
+    [InlineData("compile remove", "\"A/Foo.cs\": A/A.csproj may not compile it as its directory implies, through Compile Remove \"Foo.cs\"", nameof(SolutionWideCause.File))]
+    [InlineData("compile update", "\"A/Foo.cs\": A/A.csproj may not compile it as its directory implies, through Compile Update \"Foo.cs\"", nameof(SolutionWideCause.File))]
+    [InlineData("default items off", "\"A/Foo.cs\": A/A.csproj sets EnableDefaultCompileItems to \"false\", so its directory may not say what it compiles", nameof(SolutionWideCause.File))]
+    [InlineData("non-SDK owner", "\"A/Foo.cs\": A/A.csproj is not an SDK project, so only its own item list says what it compiles", nameof(SolutionWideCause.File))]
+    [InlineData("nested under another project", "\"A/Foo.cs\": Root.csproj is in a directory above A/A.csproj, so its default items may compile it too", nameof(SolutionWideCause.File))]
+    [InlineData("unreadable other project", "C.csproj could not be read (", nameof(SolutionWideCause.Unread))]
+    [InlineData("unreadable owner", "A.csproj could not be read (", nameof(SolutionWideCause.Unread))]
+    [InlineData(
+        "item path that does not resolve",
+        "C.csproj declares Compile Include \"%00.cs\", which does not resolve to a path (Null character in path",
+        nameof(SolutionWideCause.Unread))]
+    [InlineData(
+        "reference path that does not resolve",
+        "A.csproj references a project as \"%00/B.csproj\", which does not resolve to a path (Null character in path",
+        nameof(SolutionWideCause.Unread))]
+    [InlineData("unevaluable include", "C.csproj declares Compile Include \"@(Shared)\", which needs MSBuild to evaluate", nameof(SolutionWideCause.Unread))]
+    [InlineData("escaped link", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/Foo%2Ecs\"", nameof(SolutionWideCause.File))]
+    [InlineData("hooked targets file", "\"A/Foo.cs\": C/C.csproj may compile it too, through Compile Include \"../A/Foo.cs\"", nameof(SolutionWideCause.File))]
+    [InlineData("default items cleared", "\"A/Foo.cs\": A/A.csproj sets EnableDefaultCompileItems to \"\", so its directory may not say what it compiles", nameof(SolutionWideCause.File))]
+    [InlineData("package import", "C.csproj imports \"$(NuGetPackageRoot)x/build/x.targets\" from the package folder, which is not read", nameof(SolutionWideCause.Unread))]
+    [InlineData("razor file", "\"A/Counter.razor\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner", nameof(SolutionWideCause.File))]
+    [InlineData("vb file under a C# project", "\"A/Foo.vb\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner", nameof(SolutionWideCause.File))]
+    [InlineData("F# owner", "\"A/Foo.cs\": A/A.fsproj is not a C# or Visual Basic project, whose default Compile items are the only ones read", nameof(SolutionWideCause.File))]
+    public void Decide_NoFilterCouldNarrowIt_RunsSolutionWideSayingWhy(string shape, string reason, string cause)
     {
         // Arrange
         string solution = SolutionFiles.PlantThreeProjects(_root);
@@ -103,6 +117,12 @@ public sealed class CleanupFilterTests : IDisposable
                 break;
             case "unreadable reference":
                 SolutionFiles.PlantProject(_root, "A/A.csproj", "$(Root)/B/B.csproj");
+                break;
+            case "reference through a Configuration its project sets":
+                SolutionFiles.PlantSdkProject(
+                    _root,
+                    "A/A.csproj",
+                    """<PropertyGroup><Configuration>B</Configuration></PropertyGroup><ItemGroup><ProjectReference Include="../$(Configuration)/B.csproj" /></ItemGroup>""");
                 break;
             case "every project":
                 solution = SolutionFiles.PlantSlnx(_root, "App.slnx", "A/A.csproj", "B/B.csproj");
@@ -156,6 +176,15 @@ public sealed class CleanupFilterTests : IDisposable
             case "unreadable other project":
                 SolutionFiles.Plant(_root, "C/C.csproj", "<Project>");
                 break;
+            case "unreadable owner":
+                SolutionFiles.Plant(_root, "A/A.csproj", "<Project>");
+                break;
+            case "item path that does not resolve":
+                SolutionFiles.PlantSdkProject(_root, "C/C.csproj", """<ItemGroup><Compile Include="%00.cs" /></ItemGroup>""");
+                break;
+            case "reference path that does not resolve":
+                SolutionFiles.PlantSdkProject(_root, "A/A.csproj", """<ItemGroup><ProjectReference Include="%00/B.csproj" /></ItemGroup>""");
+                break;
             case "unevaluable include":
                 SolutionFiles.PlantSdkProject(_root, "C/C.csproj", """<ItemGroup><Compile Include="@(Shared)" /></ItemGroup>""");
                 break;
@@ -201,6 +230,63 @@ public sealed class CleanupFilterTests : IDisposable
         // Assert
         scope.Filter.ShouldBeNull();
         scope.SolutionWideBecause.ShouldNotBeNull().ShouldContain(reason);
+        scope.Cause.ShouldBe(Enum.Parse<SolutionWideCause>(cause));
+    }
+
+    [Theory]
+    [InlineData("A/*.cs", "\"A/*.cs\" is a wildcard, which only jb can expand", "<Project>")]
+    [InlineData("A/*.cs", "\"A/*.cs\" is a wildcard, which only jb can expand", """<Project Sdk="Microsoft.NET.Sdk"><Import Project="$(NuGetPackageRoot)x/build/x.targets" /></Project>""")]
+    [InlineData("A/*.cs", "\"A/*.cs\" is a wildcard, which only jb can expand", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="%00.cs" /></ItemGroup></Project>""")]
+    [InlineData("A/*.cs", "\"A/*.cs\" is a wildcard, which only jb can expand", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="$(Root)/B/B.csproj" /></ItemGroup></Project>""")]
+    [InlineData("Loose.cs", "\"Loose.cs\": no project of the solution is in a directory above it", "<Project>")]
+    [InlineData("A/Counter.razor", "\"A/Counter.razor\": only a .cs file is compiled through the Compile items of A/A.csproj, the only items read to prove its owner", "<Project>")]
+    public void Decide_AnEntryDeclinesBesideAProjectNotReadInFull_LeavesWhatANarrowerCallLoadsUnknown(string entry, string reason, string unread)
+    {
+        // The entry declines before project C is read, and a call without the entry meets C all the same.
+        string solution = SolutionFiles.PlantThreeProjects(_root);
+        SolutionFiles.Plant(_root, "Loose.cs");
+        SolutionFiles.Plant(_root, "A/Counter.razor");
+        SolutionFiles.Plant(_root, "C/C.csproj", unread);
+
+        CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), [entry, "B/Bar.cs"]);
+
+        scope.SolutionWideBecause.ShouldBe(reason);
+        scope.Cause.ShouldBe(SolutionWideCause.Unread);
+    }
+
+    [Fact]
+    public void Decide_OwnerWithDefaultItemsOffAndAnItemThatDoesNotResolve_LeavesWhatANarrowerCallLoadsUnknown()
+    {
+        // The call without A's file is the narrower one, and A's item stops the proof of B's file too.
+        string solution = SolutionFiles.PlantThreeProjects(_root);
+        SolutionFiles.Plant(_root, "B/Bar.cs");
+        SolutionFiles.PlantSdkProject(
+            _root,
+            "A/A.csproj",
+            """
+            <PropertyGroup><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+            <ItemGroup><Compile Include="%00.cs" Condition="'a' == 'b'" /></ItemGroup>
+            """);
+        ResolvedConfig config = Configs.Bare(solution, _environment.CreateTempDirectory());
+
+        CleanupScope both = _filter.Decide(config, ["A/Foo.cs", "B/Bar.cs"]);
+        CleanupScope withoutA = _filter.Decide(config, ["B/Bar.cs"]);
+
+        both.SolutionWideBecause.ShouldBe("\"A/Foo.cs\": A/A.csproj sets EnableDefaultCompileItems to \"false\", so its directory may not say what it compiles");
+        both.Cause.ShouldBe(SolutionWideCause.Unread);
+        withoutA.Filter.ShouldBeNull();
+        withoutA.Cause.ShouldBe(SolutionWideCause.Unread);
+    }
+
+    [Fact]
+    public void Decide_WildcardInASolutionThatCannotBeRead_LeavesWhatANarrowerCallLoadsUnknown()
+    {
+        string solution = SolutionFiles.Plant(_root, "App.slnx", "<Solution>");
+
+        CleanupScope scope = _filter.Decide(Configs.Bare(solution, _environment.CreateTempDirectory()), ["A/*.cs"]);
+
+        scope.SolutionWideBecause.ShouldBe("\"A/*.cs\" is a wildcard, which only jb can expand");
+        scope.Cause.ShouldBe(SolutionWideCause.Unread);
     }
 
     [Theory]

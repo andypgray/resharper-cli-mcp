@@ -307,7 +307,7 @@ public sealed class JbRunnerTests : IDisposable
         SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
         StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(_config.CacheHome, _config.SolutionPath));
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         File.Exists(JbCostRecord.PathFor(_config.SolutionPath, _config.CacheHome)).ShouldBeFalse();
     }
@@ -321,7 +321,7 @@ public sealed class JbRunnerTests : IDisposable
         SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
         StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(_config.CacheHome, _config.SolutionPath));
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         Directory.Exists(CacheHomes.GenerationPathFor(_config.CacheHome, _config.SolutionPath)).ShouldBeTrue();
         JbWarmMarker.Exists(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeFalse();
@@ -336,7 +336,7 @@ public sealed class JbRunnerTests : IDisposable
         SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
         StubExit(0, string.Empty, () => CacheHomes.PlantGenerationFor(_config.CacheHome, _config.SolutionPath));
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         JbColdTombstone.Exists(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeTrue();
     }
@@ -352,7 +352,7 @@ public sealed class JbRunnerTests : IDisposable
         JbWarmMarker.IsFreshWithin(_config.SolutionPath, _config.CacheHome, TimeSpan.FromHours(1), NullLogger.Instance).ShouldBeFalse();
         StubExit(0, string.Empty);
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         JbWarmMarker.IsFreshWithin(_config.SolutionPath, _config.CacheHome, TimeSpan.FromHours(1), NullLogger.Instance).ShouldBeTrue();
     }
@@ -368,7 +368,7 @@ public sealed class JbRunnerTests : IDisposable
         SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
         StubExit(0, string.Empty);
 
-        await _runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         WarmMarkerContent marker = ReadMarker(config);
         marker.JbVersion.ShouldBe("2026.2.0.2");
@@ -387,7 +387,7 @@ public sealed class JbRunnerTests : IDisposable
         JbColdTombstone.Write(_config.SolutionPath, _config.CacheHome, NullLogger.Instance);
         StubExit(0, string.Empty);
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         JbColdTombstone.Exists(_config.SolutionPath, _config.CacheHome, NullLogger.Instance).ShouldBeTrue();
         JbWarmMarker.IsFreshWithin(_config.SolutionPath, _config.CacheHome, TimeSpan.FromHours(1), NullLogger.Instance).ShouldBeFalse();
@@ -404,7 +404,7 @@ public sealed class JbRunnerTests : IDisposable
         var fork = string.Empty;
         StubExit(0, string.Empty, () => fork = CacheHomes.PlantFork(_config.CacheHome, ours));
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         Directory.Exists(fork).ShouldBeTrue();
         ReadMarker(_config).GenerationName.ShouldBeNull();
@@ -420,11 +420,11 @@ public sealed class JbRunnerTests : IDisposable
         string ours = CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
         var fork = string.Empty;
         StubExit(0, string.Empty, () => fork = CacheHomes.PlantFork(_config.CacheHome, ours));
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
         ReadMarker(_config).GenerationName.ShouldBeNull();
         StubExit(0, string.Empty, () => Directory.SetLastWriteTimeUtc(fork, DateTime.UtcNow.AddMinutes(1)));
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         ReadMarker(_config).GenerationName.ShouldBeNull();
     }
@@ -444,7 +444,7 @@ public sealed class JbRunnerTests : IDisposable
             second = CacheHomes.PlantGeneration(_config.CacheHome, Path.GetFileName(ours).Replace(".00", ".02"));
         });
 
-        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         Directory.Exists(second).ShouldBeTrue();
         ReadMarker(_config).GenerationName.ShouldBeNull();
@@ -468,7 +468,7 @@ public sealed class JbRunnerTests : IDisposable
         {
             StubExit(0, string.Empty, () => unlistable = DeniedAccess.ToListing(_config.CacheHome));
 
-            await runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+            await runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
         }
         finally
         {
@@ -501,7 +501,7 @@ public sealed class JbRunnerTests : IDisposable
         {
             StubExit(0, string.Empty, () => unreachable = DeniedAccess.ToReaching(markerPath));
 
-            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
         }
         finally
         {
@@ -530,7 +530,7 @@ public sealed class JbRunnerTests : IDisposable
 
         using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
         {
-            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
         }
 
         File.Exists(markerPath).ShouldBeFalse();
@@ -553,7 +553,7 @@ public sealed class JbRunnerTests : IDisposable
 
         using (new FileStream(markerPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+            await runner.RunAsync(config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
         }
 
         logs.Warnings.ShouldHaveSingleItem("a marker that still names a part-rewritten generation is reported once")
@@ -570,7 +570,7 @@ public sealed class JbRunnerTests : IDisposable
         SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
         StubExit(0, string.Empty);
 
-        await runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter);
+        await runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter));
 
         logs.Warnings.ShouldHaveSingleItem("a filtered clean exit leaving no recognised generation warns once")
             .Message.ShouldContain("left no cache generation directory matching its computed hash");
@@ -725,7 +725,8 @@ public sealed class JbRunnerTests : IDisposable
             + "The ReSharper cache was warm, so this was not the slow first run. A cleanup's time grows with the "
             + "number of files it rewrites, so narrow `files` to the ones that changed, or split them across "
             + "several calls, before raising the cap. Files this run reached before it was stopped may already "
-            + "have been rewritten.");
+            + "have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
     }
 
     [Fact]
@@ -746,20 +747,22 @@ public sealed class JbRunnerTests : IDisposable
             + "Scoping the next call with `files` will not help — jb analyses the whole solution whatever "
             + "the report is narrowed to. "
             + "The cache keeps most of what this run built, so a retry resumes rather than starting over. "
-            + "Files this run reached before it was stopped may already have been rewritten.");
+            + "Files this run reached before it was stopped may already have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
     }
 
     [Fact]
     public async Task RunAsync_CleanupThroughAFilterHitsTheCapCold_DropsTheScopingClaimAndRearmsThePreWarm()
     {
         // A cold cache. A run through a filter opens the solution's own generation, so it gets the cold
-        // diagnosis and the pre-warm is worth re-arming, but it loaded only its files' projects, so scoping helps.
+        // diagnosis and the pre-warm is worth re-arming, but it loaded only its files' projects and the projects
+        // those reference, so scoping helps.
         SolutionFilterPlan filter = FilterIn(_environment.CreateTempDirectory());
         StubTimeout();
         List<ResolvedConfig> announced = [];
         _runner.ForegroundRunTimedOut += announced.Add;
 
-        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter));
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter)));
 
         exception.Message.ShouldBe(
             "jb cleanupcode timed out after 10 minutes and was stopped.\n"
@@ -767,8 +770,112 @@ public sealed class JbRunnerTests : IDisposable
             + "in this server's env block in your MCP client config, then restart the server.\n"
             + "A run that long is almost always a cold ReSharper cache. "
             + "The cache keeps most of what this run built, so a retry resumes rather than starting over. "
-            + "Files this run reached before it was stopped may already have been rewritten.");
+            + "Files this run reached before it was stopped may already have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
         announced.ShouldHaveSingleItem().ShouldBe(_config);
+    }
+
+    [Theory]
+    [InlineData(
+        nameof(SolutionWideCause.Wildcard),
+        "\"A/*.cs\" is a wildcard, which only jb can expand",
+        "A call that names its files can load only their projects and the projects those reference. ")]
+    [InlineData(
+        nameof(SolutionWideCause.File),
+        "\"Loose.cs\": no project of the solution is in a directory above it",
+        "A call without that file can load only its files' projects and the projects those reference. ")]
+    [InlineData(
+        nameof(SolutionWideCause.EveryProject),
+        "the files' projects and their references are all 2 of the solution's projects",
+        "A call whose files' projects and their references are fewer projects can load only those. ")]
+    [InlineData(nameof(SolutionWideCause.Unread), "the solution file could not be read (boom)", "")]
+    public async Task RunAsync_ColdSolutionWideCleanupHitsTheCap_SaysWhatANarrowerCallCanLoad(string cause, string reason, string advice)
+    {
+        CleanupScope scope = CleanupScope.SolutionWide(reason, Enum.Parse<SolutionWideCause>(cause));
+        StubTimeout();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, _config.SolutionPath], Ct, scope: scope));
+
+        exception.Message.ShouldBe(
+            "jb cleanupcode timed out after 10 minutes and was stopped.\n"
+            + "That cap is this server's, not jb's own: raise it by setting RESHARPER_MCP_TIMEOUT_SECS (in seconds) "
+            + "in this server's env block in your MCP client config, then restart the server.\n"
+            + "A run that long is almost always a cold ReSharper cache. "
+            + $"This cleanup loaded the whole solution because {reason}. {advice}"
+            + "The cache keeps most of what this run built, so a retry resumes rather than starting over. "
+            + "Files this run reached before it was stopped may already have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
+    }
+
+    [Fact]
+    public async Task RunAsync_ColdCleanupWithTheFilterSwitchedOffHitsTheCap_NamesTheSwitchAndKeepsTheScopingClaim()
+    {
+        CleanupScope scope = CleanupScope.SolutionWide("RESHARPER_MCP_CLEANUP_FILTER is off", SolutionWideCause.Standing);
+        StubTimeout();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, _config.SolutionPath], Ct, scope: scope));
+
+        exception.Message.ShouldBe(
+            "jb cleanupcode timed out after 10 minutes and was stopped.\n"
+            + "That cap is this server's, not jb's own: raise it by setting RESHARPER_MCP_TIMEOUT_SECS (in seconds) "
+            + "in this server's env block in your MCP client config, then restart the server.\n"
+            + "A run that long is almost always a cold ReSharper cache. "
+            + "This cleanup loaded the whole solution because RESHARPER_MCP_CLEANUP_FILTER is off. "
+            + "Scoping the next call with `files` will not help — jb analyses the whole solution whatever "
+            + "the report is narrowed to. "
+            + "The cache keeps most of what this run built, so a retry resumes rather than starting over. "
+            + "Files this run reached before it was stopped may already have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
+    }
+
+    [Fact]
+    public async Task RunAsync_ColdCleanupOfACallersSolutionFilterHitsTheCap_SaysTheFilterSetWhatItLoaded()
+    {
+        CleanupScope scope = CleanupScope.SolutionWide("the solution is already a solution filter", SolutionWideCause.SolutionFilter);
+        StubTimeout();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, _config.SolutionPath], Ct, scope: scope));
+
+        exception.Message.ShouldBe(
+            "jb cleanupcode timed out after 10 minutes and was stopped.\n"
+            + "That cap is this server's, not jb's own: raise it by setting RESHARPER_MCP_TIMEOUT_SECS (in seconds) "
+            + "in this server's env block in your MCP client config, then restart the server.\n"
+            + "A run that long is almost always a cold ReSharper cache. "
+            + "This cleanup ran against a solution filter and loaded every project it selects, so scoping the next call with `files` will not help. "
+            + "The cache keeps most of what this run built, so a retry resumes rather than starting over. "
+            + "Files this run reached before it was stopped may already have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
+    }
+
+    [Fact]
+    public async Task RunAsync_WarmSolutionWideCleanupHitsTheCap_ReadsAsAnyWarmCleanup()
+    {
+        CacheHomes.PlantWarmDonor(_config.CacheHome, _config.SolutionPath);
+        CleanupScope scope = CleanupScope.SolutionWide("\"Loose.cs\": no project of the solution is in a directory above it", SolutionWideCause.File);
+        StubTimeout();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, _config.SolutionPath], Ct, scope: scope));
+
+        exception.Message.ShouldBe(
+            "jb cleanupcode timed out after 10 minutes and was stopped.\n"
+            + "That cap is this server's, not jb's own: raise it by setting RESHARPER_MCP_TIMEOUT_SECS (in seconds) "
+            + "in this server's env block in your MCP client config, then restart the server.\n"
+            + "The ReSharper cache was warm, so this was not the slow first run. A cleanup's time grows with the "
+            + "number of files it rewrites, so narrow `files` to the ones that changed, or split them across "
+            + "several calls, before raising the cap. Files this run reached before it was stopped may already "
+            + "have been rewritten."
+            + " Build before relying on them: a stopped run does not report which of them more than one project compiles.");
+    }
+
+    [Fact]
+    public async Task RunAsync_ReasonSpanningLines_IsQuotedOnOne()
+    {
+        CleanupScope scope = CleanupScope.SolutionWide("first\nsecond", SolutionWideCause.Unread);
+        StubTimeout();
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _runner.RunAsync(_config, [CleanupService.Subcommand, _config.SolutionPath], Ct, scope: scope));
+
+        exception.Message.ShouldContain("because first second. ");
     }
 
     [Fact]
@@ -794,7 +901,7 @@ public sealed class JbRunnerTests : IDisposable
         Task run;
         await using (CacheHomes.HoldLockFile(_config.CacheHome, _config.SolutionPath))
         {
-            run = runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, lines.Record, filter);
+            run = runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, lines.Record, CleanupScope.Through(filter));
             await lines.FirstAsync(line => line.Contains("waiting for another run"), "a beat naming the queue wait", Ct);
 
             // Nothing written while the lease was someone else's.
@@ -815,7 +922,7 @@ public sealed class JbRunnerTests : IDisposable
         CapturingLoggerProvider logs = new();
         JbRunner runner = JbRunners.Create(_processRunner, _runLock, logs: Logs.Capturing(logs));
 
-        var exception = await Should.ThrowAsync<UserErrorException>(() => runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, filter: filter));
+        var exception = await Should.ThrowAsync<UserErrorException>(() => runner.RunAsync(_config, [CleanupService.Subcommand, filter.Path], Ct, scope: CleanupScope.Through(filter)));
 
         // The caller's text, then the server's own record: the call filter logs nothing for a user
         // error, so this line is the only trace the log keeps.

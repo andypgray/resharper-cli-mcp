@@ -81,7 +81,7 @@
         },
         {
           "name": "RESHARPER_MCP_CLEANUP_FILTER",
-          "description": "Set to off to run every cleanup against the whole solution rather than a filter of the files' projects.",
+          "description": "Set to off to run every cleanup against the solution as given, with no filter of the files' projects.",
           "isRequired": false,
           "isSecret": false
         },

@@ -11,20 +11,58 @@ namespace Zphil.ReSharperCli.Services;
 internal sealed record SolutionFilterPlan(string Path, string Content, int ProjectCount, int SolutionProjectCount);
 
 /// <summary>
-///     Represents which projects a cleanup loads: a filter, or the whole solution and the reason no filter was
-///     used.
+///     Defines what narrowing <c>files</c> can do about a cleanup that ran through no filter of this server's: one
+///     that loaded the whole solution, or every project of the caller's own solution filter.
 /// </summary>
-/// <remarks>Exactly one of the two is set.</remarks>
-internal sealed record CleanupScope(SolutionFilterPlan? Filter, string? SolutionWideBecause)
+internal enum SolutionWideCause
+{
+    /// <summary>
+    ///     Nothing in <c>files</c>: the filter is switched off.
+    /// </summary>
+    Standing,
+
+    /// <summary>
+    ///     The call runs against a caller's solution filter, so the cleanup loaded the projects it selects, whatever
+    ///     <c>files</c> names and whether or not the filter is switched on.
+    /// </summary>
+    SolutionFilter,
+
+    /// <summary>
+    ///     A wildcard entry, which a call that names its files does without, in a solution read in full.
+    /// </summary>
+    Wildcard,
+
+    /// <summary>
+    ///     One named file with no single provable project, which a call without it does without, in a solution read
+    ///     in full. The first such file is the one named, so a call without it can meet another.
+    /// </summary>
+    File,
+
+    /// <summary>The files' projects and their references are every project of the solution.</summary>
+    EveryProject,
+
+    /// <summary>
+    ///     The solution or one of its projects could not be read in full, so what a narrower call would load is not
+    ///     known. The reason given can still be a wildcard or a file.
+    /// </summary>
+    Unread
+}
+
+/// <summary>
+///     Represents which projects a cleanup loads: a filter this server writes, or the solution as it was given
+///     and the reason no filter was written.
+/// </summary>
+/// <remarks>Exactly one of the filter and the reason is set, and the cause accompanies the reason.</remarks>
+internal sealed record CleanupScope(SolutionFilterPlan? Filter, string? SolutionWideBecause, SolutionWideCause? Cause)
 {
     public static CleanupScope Through(SolutionFilterPlan filter)
     {
-        return new CleanupScope(filter, null);
+        return new CleanupScope(filter, null, null);
     }
 
-    public static CleanupScope SolutionWide(string reason)
+    public static CleanupScope SolutionWide(string reason, SolutionWideCause cause)
     {
-        return new CleanupScope(null, reason);
+        return new CleanupScope(null, reason, cause);
     }
 }
 
@@ -91,6 +129,8 @@ internal sealed class CleanupFilter(string rootDirectory, bool enabled, ILogger<
                 filter.ProjectCount,
                 filter.SolutionProjectCount,
                 filter.Path);
+        else if (scope.Cause == SolutionWideCause.SolutionFilter)
+            logger.LogInformation("Cleanup of {SolutionPath} loads every project that solution filter selects", config.SolutionPath);
         else
             logger.LogInformation(
                 "Cleanup of {SolutionPath} loads the whole solution: {Reason}",
@@ -102,41 +142,70 @@ internal sealed class CleanupFilter(string rootDirectory, bool enabled, ILogger<
 
     private CleanupScope Plan(ResolvedConfig config, IReadOnlyList<string> files)
     {
-        if (!enabled) return CleanupScope.SolutionWide($"{EnableVariable} is off");
-
         if (SolutionFilterFile.IsFilter(config.SolutionPath))
-            return CleanupScope.SolutionWide("the solution is already a solution filter");
+            return CleanupScope.SolutionWide("the solution is already a solution filter", SolutionWideCause.SolutionFilter);
 
-        if (files.FirstOrDefault(FilePathList.IsPattern) is { } pattern)
-            return CleanupScope.SolutionWide($"\"{pattern}\" is a wildcard, which only jb can expand");
+        if (!enabled) return CleanupScope.SolutionWide($"{EnableVariable} is off", SolutionWideCause.Standing);
 
         ModelReading<IReadOnlyList<SolutionProject>> solution = SolutionModel.ReadProjects(config.SolutionPath);
-        if (solution.Value is null) return CleanupScope.SolutionWide(solution.Declined!);
+        ProjectReadings readings = new(config.SolutionDirectory);
+
+        string? wildcard = files.FirstOrDefault(FilePathList.IsPattern);
+        if (wildcard is not null)
+            return CausedByAnEntry($"\"{wildcard}\" is a wildcard, which only jb can expand", SolutionWideCause.Wildcard, solution, readings);
+
+        if (solution.Value is null) return CleanupScope.SolutionWide(solution.Declined!, SolutionWideCause.Unread);
 
         ILookup<string, SolutionProject> byDirectory = solution.Value.ToLookup(
             project => Path.GetDirectoryName(project.FullPath)!, SolutionModel.PathComparer);
 
-        ProjectReadings readings = new(config.SolutionDirectory);
         HashSet<SolutionProject> owners = [];
         foreach (string entry in files)
         {
             string file = FilePathList.Resolve(entry, config.SolutionDirectory);
             ModelReading<SolutionProject> owner = OwnerOf(file, byDirectory);
             if (owner.Value is not null) owner = CompileOwnership.Prove(solution.Value, owner.Value, file, readings);
-            if (owner.Value is null) return CleanupScope.SolutionWide($"\"{entry}\": {owner.Declined}");
+            if (owner.Value is null) return CausedByAnEntry($"\"{entry}\": {owner.Declined}", SolutionWideCause.File, solution, readings);
 
             owners.Add(owner.Value);
         }
 
         ModelReading<IReadOnlyList<SolutionProject>> closure = ProjectGraph.Closure(solution.Value, owners, readings);
-        if (closure.Value is null) return CleanupScope.SolutionWide(closure.Declined!);
+        if (closure.Value is null) return CleanupScope.SolutionWide(closure.Declined!, SolutionWideCause.Unread);
 
         int total = solution.Value.Count;
         if (closure.Value.Count == total)
-            return CleanupScope.SolutionWide($"the files' projects and their references are all {total} of the solution's projects");
+            return CleanupScope.SolutionWide(
+                $"the files' projects and their references are all {total} of the solution's projects",
+                SolutionWideCause.EveryProject);
 
         string content = SolutionFilterFile.Compose(config.SolutionPath, closure.Value);
         return CleanupScope.Through(new SolutionFilterPlan(PathFor(config.SolutionPath, config.CacheHome), content, closure.Value.Count, total));
+    }
+
+    /// <summary>
+    ///     Returns the solution-wide scope for the <paramref name="reason" /> one entry of <c>files</c> gives:
+    ///     <paramref name="cause" /> when the solution and every project in it were read in full, and
+    ///     <see cref="SolutionWideCause.Unread" /> otherwise.
+    /// </summary>
+    /// <remarks>
+    ///     The proof of any file's owner reads every project's <c>Compile</c> items, and the closure follows
+    ///     references, so a project not read in full can stop a call without the entry as well. An entry can
+    ///     decline before that project is reached, so the reason alone does not say whether there is one.
+    /// </remarks>
+    private static CleanupScope CausedByAnEntry(
+        string reason,
+        SolutionWideCause cause,
+        ModelReading<IReadOnlyList<SolutionProject>> solution,
+        ProjectReadings readings)
+    {
+        bool readInFull = solution.Value is { } projects && projects.All(project => IsReadInFull(readings.Of(project.FullPath)));
+        return CleanupScope.SolutionWide(reason, readInFull ? cause : SolutionWideCause.Unread);
+    }
+
+    private static bool IsReadInFull(ModelReading<ProjectDeclarations> reading)
+    {
+        return reading.Value is { CompileItems.Value: not null, References.Value: not null };
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -273,6 +274,21 @@ public sealed class CleanupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RunAsync_ColdCleanupOfAWildcardHitsTheCap_SaysWhatNamingTheFilesCanLoad()
+    {
+        (_, ResolvedConfig config) = PlantThreeProjects(false);
+        _processRunner
+            .AnyRunOf("jb")
+            .ThrowsAsync(new ProcessTimeoutException("'jb' timed out."));
+
+        var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(config, ["src/**/*.cs"], CleanupService.DefaultProfile, Ct));
+
+        exception.Message.ShouldContain(
+            "This cleanup loaded the whole solution because \"src/**/*.cs\" is a wildcard, which only jb can expand. "
+            + "A call that names its files can load only their projects and the projects those reference. ");
+    }
+
+    [Fact]
     public async Task RunAsync_MissingPlainFile_ThrowsNamingItAndDoesNotInvokeJb()
     {
         // No file planted, so the concrete path does not exist; validation runs before hashing.
@@ -316,6 +332,201 @@ public sealed class CleanupServiceTests : IDisposable
         var exception = await Should.ThrowAsync<UserErrorException>(() => _service.RunAsync(config, ["src/A.cs"], null, Ct));
 
         exception.Message.ShouldContain("(Access denied. Retry as admin.)");
+    }
+
+    [Fact]
+    public async Task RunAsync_RewroteAFileAnotherProjectLinks_CarriesItWithBothProjects()
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(true);
+        StubJbRunning(() => File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned"));
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+        outcome.SharedCompile.NotChecked.ShouldBe(0);
+        outcome.SharedCompile.SolutionBehindFilter.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task RunAsync_LinkedFileLeftUnchanged_CarriesNothing()
+    {
+        (_, ResolvedConfig config) = PlantThreeProjects(true);
+        StubExit(0);
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        outcome.SharedCompile.Shared.ShouldBeEmpty();
+        outcome.SharedCompile.NotChecked.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task RunAsync_RewroteAFileOnlyItsProjectCompiles_CarriesNothing()
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(false);
+        StubJbRunning(() => File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned"));
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        outcome.SharedCompile.Shared.ShouldBeEmpty();
+        outcome.SharedCompile.NotChecked.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task RunAsync_FilterSwitchedOff_StillReadsTheRewrittenFile()
+    {
+        CleanupService service = new(
+            JbRunners.Create(_processRunner),
+            JbRunners.Filter(_environment.CreateTempDirectory(), false),
+            NullLogger<CleanupService>.Instance);
+        (string root, ResolvedConfig config) = PlantThreeProjects(true);
+        StubJbRunning(() => File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned"));
+
+        CleanupOutcome outcome = await service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+    }
+
+    [Theory]
+    [InlineData("A/Counter.razor,A/Foo.cs,B/Baz.cs,A/*.cs")]
+    [InlineData("A/Foo.cs,A/Counter.razor,B/Baz.cs,A/*.cs")]
+    public async Task RunAsync_SeveralRewrittenEntries_ReadsEveryOneOfThem(string entries)
+    {
+        // The file that cannot be read comes first in one row and the shared one in the other.
+        (string root, ResolvedConfig config) = PlantThreeProjects(true);
+        SolutionFiles.Plant(root, "A/Counter.razor");
+        SolutionFiles.Plant(root, "B/Baz.cs");
+        StubJbRunning(() =>
+        {
+            foreach (string file in (string[])["A/Counter.razor", "A/Foo.cs", "B/Baz.cs"])
+                File.WriteAllText(Path.Combine(root, file), "cleaned");
+        });
+
+        CleanupOutcome outcome = await _service.RunAsync(config, entries.Split(','), CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+        // Unchecked: the razor file and the wildcard.
+        outcome.SharedCompile.NotChecked.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("A/Foo.cs,A/Counter.razor,A/*.cs,A/Foo.cs,A/Counter.razor,A/*.cs")]
+    [InlineData("A/Foo.cs,A/Counter.razor,A/*.cs,./A/Foo.cs,A/../A/Counter.razor,A/*.cs")]
+    public async Task RunAsync_AFileNamedTwice_IsReadAndCountedOnce(string entries)
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(true);
+        SolutionFiles.Plant(root, "A/Counter.razor");
+        StubJbRunning(() =>
+        {
+            File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned");
+            File.WriteAllText(Path.Combine(root, "A/Counter.razor"), "cleaned");
+        });
+
+        CleanupOutcome outcome = await _service.RunAsync(config, entries.Split(','), CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+        outcome.SharedCompile.NotChecked.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_SolutionWhoseProjectsCannotBeRead_CountsTheFileUncheckedWithoutAWarning()
+    {
+        // The class's own App.sln is empty, so it lists no projects.
+        string path = SolutionFiles.Plant(_solutionDirectory, "src/A.cs", "original");
+        using CapturingLoggerProvider logs = new();
+        CleanupService service = new(JbRunners.Create(_processRunner), _filter, Logs.For<CleanupService>(logs));
+        StubJbRunning(() => File.WriteAllText(path, "cleaned"));
+
+        CleanupOutcome outcome = await service.RunAsync(_config, ["src/A.cs"], CleanupService.DefaultProfile, Ct);
+
+        outcome.SharedCompile.Shared.ShouldBeEmpty();
+        outcome.SharedCompile.NotChecked.ShouldBe(1);
+        LogEntry line = logs.ShouldHaveSingleLineWith("FirstUnread");
+        line.Level.ShouldBe(LogLevel.Debug);
+        line.Property("FirstUnread").ShouldBe("the solution file lists no projects");
+        logs.Entries.ShouldNotContain(entry => entry.Level >= LogLevel.Warning);
+    }
+
+    [Theory]
+    [InlineData("B/Baz.cs,V/Mod.vb,A/Foo.cs")]
+    [InlineData("A/Foo.cs,V/Mod.vb,B/Baz.cs")]
+    public async Task RunAsync_AProjectThatCannotBeRead_LeavesOnlyItsEntryUnchecked(string entries)
+    {
+        // The filter is on, as the class builds it: it declines for the project it cannot read and the cleanup
+        // runs over the whole solution.
+        (string root, _) = PlantThreeProjects(true);
+        SolutionFiles.PlantSdkProject(root, "V/V.vbproj", """<ItemGroup><Compile Include="%00.vb" /></ItemGroup>""");
+        string solution = SolutionFiles.PlantSlnx(root, "App.slnx", "A/A.csproj", "B/B.csproj", "C/C.csproj", "V/V.vbproj");
+        ResolvedConfig config = Configs.Bare(solution, _environment.CreateTempDirectory());
+        SolutionFiles.Plant(root, "B/Baz.cs");
+        SolutionFiles.Plant(root, "V/Mod.vb");
+        using CapturingLoggerProvider logs = new();
+        CleanupService service = new(JbRunners.Create(_processRunner), _filter, Logs.For<CleanupService>(logs));
+        StubJbRunning(() =>
+        {
+            foreach (string file in (string[])["B/Baz.cs", "V/Mod.vb", "A/Foo.cs"])
+                File.WriteAllText(Path.Combine(root, file), "cleaned");
+        });
+
+        CleanupOutcome outcome = await service.RunAsync(config, entries.Split(','), CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.Changed, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+        outcome.SharedCompile.NotChecked.ShouldBe(1);
+        logs.ShouldHaveSingleLineWith("FirstUnread").Property("FirstUnread").ShouldBeOfType<string>()
+            .ShouldContain("V.vbproj declares Compile Include \"%00.vb\", which does not resolve to a path (Null character in path");
+    }
+
+    [Fact]
+    public async Task RunAsync_LinkedFileThatCouldNotBeHashedAfterTheRun_IsCarriedAsStatusUnknown()
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(true);
+        StubJbRunning(() => File.Delete(Path.Combine(root, "A/Foo.cs")));
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], CleanupService.DefaultProfile, Ct);
+
+        ShouldBeSharedOnly(outcome, "A/Foo.cs", CleanupFileStatus.StatusUnknown, ["A/A.csproj", "C/C.csproj <- ../A/Foo.cs"]);
+    }
+
+    [Fact]
+    public async Task RunAsync_ProfileThatLeavesUsingsAlone_CarriesNothing()
+    {
+        (string root, ResolvedConfig config) = PlantThreeProjects(true);
+        StubJbRunning(() => File.WriteAllText(Path.Combine(root, "A/Foo.cs"), "cleaned"));
+
+        CleanupOutcome outcome = await _service.RunAsync(config, ["A/Foo.cs"], "Built-in: Reformat Code", Ct);
+
+        outcome.SharedCompile.Shared.ShouldBeEmpty();
+        outcome.SharedCompile.NotChecked.ShouldBe(0);
+    }
+
+    /// <summary>
+    ///     Plants <see cref="SolutionFiles.PlantThreeProjects" /> in a root of its own, or in
+    ///     <paramref name="subdirectory" /> of one, with C linking <c>A/Foo.cs</c> when
+    ///     <paramref name="linkFooIntoC" /> is set, and returns the root and a config on it.
+    /// </summary>
+    private (string Root, ResolvedConfig Config) PlantThreeProjects(bool linkFooIntoC, string? subdirectory = null)
+    {
+        string root = _environment.CreateTempDirectory();
+        if (subdirectory is not null) root = Path.Combine(root, subdirectory);
+
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        if (linkFooIntoC)
+            SolutionFiles.PlantSdkProject(root, "C/C.csproj", """<ItemGroup><Compile Include="../A/Foo.cs" Link="Foo.cs" /></ItemGroup>""");
+
+        return (root, Configs.Bare(solution, _environment.CreateTempDirectory()));
+    }
+
+    /// <summary>
+    ///     Asserts that <paramref name="outcome" /> carries one shared file, the entry <paramref name="display" />
+    ///     with <paramref name="status" />, compiled by <paramref name="compilers" /> in solution order.
+    /// </summary>
+    private static void ShouldBeSharedOnly(CleanupOutcome outcome, string display, CleanupFileStatus status, string[] compilers)
+    {
+        SharedFile file = outcome.SharedCompile.Shared.ShouldHaveSingleItem();
+        file.Display.ShouldBe(display);
+        file.Status.ShouldBe(status);
+        file.Compilers
+            .Select(compiler => compiler.Include is null ? compiler.Project : $"{compiler.Project} <- {compiler.Include}")
+            .ShouldBe(compilers);
     }
 
     private void StubExit(int exitCode)

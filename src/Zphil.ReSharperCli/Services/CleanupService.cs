@@ -24,6 +24,12 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
     internal const string Subcommand = "cleanupcode";
 
     /// <summary>
+    ///     The built-in profile that reformats and leaves usings alone, which the build-first note names as its cure
+    ///     and is not raised for.
+    /// </summary>
+    internal const string UsingsKeptProfile = "Built-in: Reformat Code";
+
+    /// <summary>
     ///     Cleans up <paramref name="files" /> in <paramref name="config" />'s solution with
     ///     <paramref name="profile" />, and classifies what changed.
     /// </summary>
@@ -53,6 +59,8 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
         // Index-aligned with files rather than a dictionary: duplicate entries and case-insensitive Windows
         // paths would collide, and the displayed entry must stay aligned. Wildcards get no snapshot, since jb
         // expands them and they are never a single file.
+        // Taken before the run queues, so a file that another cleanup rewrites during the wait is classified as
+        // changed by this run as well.
         var beforeHashes = new List<byte[]?>(files.Count);
         foreach (string entry in files)
             beforeHashes.Add(
@@ -60,13 +68,16 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
 
         // After validation, which Decide relies on. config keeps naming the solution the files resolve against: a
         // filter changes only what jb loads and how --include has to spell the files.
-        SolutionFilterPlan? filter = cleanupFilter.Decide(config, files).Filter;
+        // Decided before the run queues too: the project files are not read again when the wait ends, so a
+        // reference added to one during it is not in the filter.
+        CleanupScope scope = cleanupFilter.Decide(config, files);
+        SolutionFilterPlan? filter = scope.Filter;
         List<string> patterns = IncludePatterns(files, solutionDirectory, filter is not null);
         List<string> arguments = BuildArguments(config, patterns, resolvedProfile, filter?.Path);
 
         try
         {
-            await jbRunner.RunAsync(config, arguments, cancellationToken, onProgress, filter);
+            await jbRunner.RunAsync(config, arguments, cancellationToken, onProgress, scope);
         }
         catch (JbExitCodeException exception)
         {
@@ -87,7 +98,102 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
             entries.Count(entry => entry.Status == CleanupFileStatus.Changed),
             files.Count);
 
-        return new CleanupOutcome(resolvedProfile, entries);
+        return new CleanupOutcome(resolvedProfile, entries)
+        {
+            SharedCompile = ReadSharedCompile(config, resolvedProfile, entries)
+        };
+    }
+
+    /// <summary>
+    ///     Reads, for each entry this run rewrote or could not hash, whether more than one project may compile it.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Made after the run and whether or not it went through a filter: <c>jb</c> cleans a file as one
+    ///         project sees it with any set of projects loaded, so the answer does not depend on the filter's
+    ///         decision. For a solution filter the projects are those of the solution it names, since a build of
+    ///         that solution compiles all of them. A file named twice, or under two spellings, is read and counted
+    ///         once.
+    ///     </para>
+    ///     <para>
+    ///         The files are rewritten by now, so a reading that fails must not turn a completed cleanup into a
+    ///         reported error: the failure is logged as a warning, and each entry it left unanswered is counted as
+    ///         not checked, as is an entry whose solution or projects could not be read.
+    ///     </para>
+    /// </remarks>
+    private SharedCompileFindings ReadSharedCompile(
+        ResolvedConfig config,
+        string profile,
+        IReadOnlyList<CleanupEntry> entries)
+    {
+        if (profile == UsingsKeptProfile) return SharedCompileFindings.None;
+
+        // A named file resolves without throwing, since it was resolved to be hashed before the run.
+        List<CleanupEntry> rewritten = entries
+            .Where(entry => entry.Status is CleanupFileStatus.Changed or CleanupFileStatus.StatusUnknown)
+            .DistinctBy(entry => FilePathList.Resolve(entry.Display, config.SolutionDirectory), SolutionModel.PathComparer)
+            .ToList();
+        if (rewritten.Count == 0) return SharedCompileFindings.None;
+
+        // Counted by the entry as it is written: a wildcard resolves to no one file.
+        int patterns = entries
+            .Where(entry => entry.Status == CleanupFileStatus.Pattern)
+            .Select(entry => entry.Display)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+
+        List<SharedFile> shared = [];
+        var answered = 0;
+        string? firstUnread = null;
+        string? behindFilter = null;
+        try
+        {
+            string solutionPath = config.SolutionPath;
+            if (SolutionFilterFile.IsFilter(solutionPath))
+                solutionPath = behindFilter = SolutionFilterFile.ReadSolutionPath(solutionPath);
+
+            ModelReading<IReadOnlyList<SolutionProject>> solution = SolutionModel.ReadProjects(solutionPath);
+            if (solution.Value is not { } projects)
+            {
+                firstUnread = solution.Declined;
+            }
+            else
+            {
+                ProjectReadings readings = new(Path.GetDirectoryName(solutionPath)!);
+                foreach (CleanupEntry entry in rewritten)
+                {
+                    string file = FilePathList.Resolve(entry.Display, config.SolutionDirectory);
+                    SecondCompilerReading reading = CompileOwnership.SecondCompiler(projects, file, readings);
+                    if (reading.NotRead is { } reason)
+                    {
+                        firstUnread ??= reason;
+                        continue;
+                    }
+
+                    answered++;
+                    if (reading.Shared is { } compilers) shared.Add(new SharedFile(entry.Display, entry.Status, compilers));
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Could not read which projects may compile the files the cleanup of {SolutionPath} rewrote; each one not yet answered is counted as not checked",
+                config.SolutionPath);
+
+            firstUnread ??= exception.Message;
+        }
+
+        int unread = rewritten.Count - answered;
+        logger.LogDebug(
+            "Of {RewrittenCount} rewritten entries, {SharedCount} may be compiled by more than one project and {UnreadCount} could not be read ({FirstUnread})",
+            rewritten.Count,
+            shared.Count,
+            unread,
+            firstUnread);
+
+        return new SharedCompileFindings(shared, patterns + unread) { SolutionBehindFilter = behindFilter };
     }
 
     /// <summary>
@@ -205,7 +311,8 @@ internal sealed class CleanupService(JbRunner jbRunner, CleanupFilter cleanupFil
     ///     false-negatives on a same-length edit, while holding the raw bytes would pin every before-buffer
     ///     across a jb run that can last minutes. Never throws: classification is observability only, and a
     ///     transient lock (AV/indexer) or a file jb deleted must not turn a completed cleanup into a reported
-    ///     error.
+    ///     error. It can block: the read is synchronous and takes no cancellation token, so an entry that names
+    ///     a FIFO, or a link to a device that never ends, holds the call here, where no run cap applies.
     /// </remarks>
     private static byte[]? HashFile(string resolvedPath)
     {

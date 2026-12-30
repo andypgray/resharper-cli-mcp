@@ -1,8 +1,9 @@
 namespace Zphil.ReSharperCli.Discovery;
 
 /// <summary>
-///     Proves that the project a file's directory implies is the only one of the solution that compiles it, read
-///     from what each project declares rather than evaluated.
+///     Reads what each project declares, without evaluating it, to say whether the project a file's directory
+///     implies is the only one of the solution that compiles it (<see cref="Prove" />), and whether more than one
+///     may (<see cref="SecondCompiler" />).
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -77,7 +78,7 @@ internal static class CompileOwnership
                         ? $"{owner.Spelling} may not compile it as its directory implies, through Compile {item.Operation} \"{item.Spelling}\""
                         : $"{project.Spelling} may compile it too, through Compile Include \"{item.Spelling}\"");
 
-            if (!isOwner && Contains(Path.GetDirectoryName(project.FullPath)!, ownerDirectory))
+            if (!isOwner && SolutionModel.Contains(Path.GetDirectoryName(project.FullPath)!, ownerDirectory))
                 return Decline($"{project.Spelling} is in a directory above {owner.Spelling}, so its default items may compile it too");
         }
 
@@ -87,6 +88,60 @@ internal static class CompileOwnership
     private static ModelReading<SolutionProject> Decline(string reason)
     {
         return ModelReading<SolutionProject>.Decline(reason);
+    }
+
+    /// <summary>
+    ///     Returns whether more than one project of <paramref name="solution" /> may compile
+    ///     <paramref name="file" />, an absolute path.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A project may compile the file when it is in the file's language and either its directory holds the
+    ///         file or one of its <c>Compile Include</c> items could name it. Both are supersets, as in
+    ///         <see cref="Prove" />: a <c>Compile Remove</c>, an <c>Exclude</c> and a switched-off default glob are
+    ///         ignored, so a file reported as shared may have one compiler.
+    ///     </para>
+    ///     <para>
+    ///         Two projects found is an answer whatever else could not be read, and an item that needs MSBuild
+    ///         or does not resolve to a path does not hide the items beside it. Fewer is an answer only when the
+    ///         <c>Compile</c> items of every project in the file's language were read in full.
+    ///     </para>
+    /// </remarks>
+    public static SecondCompilerReading SecondCompiler(
+        IReadOnlyList<SolutionProject> solution,
+        string file,
+        ProjectReadings readings)
+    {
+        string extension = Path.GetExtension(file);
+        if (!SourceExtensions.Values.Contains(extension, StringComparer.OrdinalIgnoreCase))
+            return SecondCompilerReading.Unread("only a .cs or .vb file reaches compilation through Compile items, the only items read");
+
+        List<MayCompile> compilers = [];
+        string? notRead = null;
+        foreach (SolutionProject project in solution)
+        {
+            string? compiled = SourceExtensions.GetValueOrDefault(Path.GetExtension(project.FullPath));
+            if (!extension.Equals(compiled, StringComparison.OrdinalIgnoreCase)) continue;
+
+            CompileItem? include = null;
+            ModelReading<ProjectDeclarations> reading = readings.Of(project.FullPath);
+            if (reading.Value is not { } declarations)
+            {
+                notRead ??= reading.Declined;
+            }
+            else
+            {
+                notRead ??= declarations.CompileItems.Declined;
+                include = FirstNaming(declarations.ReadableCompileItems, file, [CompileOperation.Include]);
+            }
+
+            if (include is not null || SolutionModel.Contains(Path.GetDirectoryName(project.FullPath)!, file))
+                compilers.Add(new MayCompile(project.Spelling, include?.Spelling));
+        }
+
+        if (compilers.Count > 1) return SecondCompilerReading.SharedBy(compilers);
+
+        return notRead is null ? SecondCompilerReading.Unshared : SecondCompilerReading.Unread(notRead);
     }
 
     /// <summary>
@@ -108,15 +163,34 @@ internal static class CompileOwnership
         if (wildcard < 0) return SolutionModel.PathComparer.Equals(pattern, file);
 
         int separator = pattern.LastIndexOf(Path.DirectorySeparatorChar, wildcard);
-        return separator < 0 || Contains(pattern[..separator], file);
+        return separator < 0 || SolutionModel.Contains(pattern[..separator], file);
+    }
+}
+
+/// <summary>
+///     Represents one project that may compile a file: through the <c>Compile Include</c> in
+///     <paramref name="Include" />, as written, or, when that is <see langword="null" />, because its directory
+///     holds the file.
+/// </summary>
+internal sealed record MayCompile(string Project, string? Include);
+
+/// <summary>Represents what the reading for a second compiler of one file found.</summary>
+/// <remarks>
+///     At most one of the two is set. <paramref name="Shared" /> lists two or more projects that may compile the
+///     file. <paramref name="NotRead" /> is why the reading could not answer. With neither, every project that
+///     could compile the file was read and at most one may.
+/// </remarks>
+internal sealed record SecondCompilerReading(IReadOnlyList<MayCompile>? Shared, string? NotRead)
+{
+    public static SecondCompilerReading Unshared { get; } = new(null, null);
+
+    public static SecondCompilerReading SharedBy(IReadOnlyList<MayCompile> compilers)
+    {
+        return new SecondCompilerReading(compilers, null);
     }
 
-    /// <summary>
-    ///     Determines whether <paramref name="path" /> is strictly under the directory <paramref name="directory" />.
-    /// </summary>
-    private static bool Contains(string directory, string path)
+    public static SecondCompilerReading Unread(string reason)
     {
-        string prefix = Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
-        return path.Length > prefix.Length && SolutionModel.PathComparer.Equals(path[..prefix.Length], prefix);
+        return new SecondCompilerReading(null, reason);
     }
 }

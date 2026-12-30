@@ -117,7 +117,8 @@ public sealed class ResharperResourcesTests
         text.ShouldContain($"at least {(int)GoneCheckoutProof.Grace.TotalHours} hours ago");
         text.ShouldContain("`cache reclaim`");
 
-        text.ShouldContain("Running `jb` yourself"); // how far the queue reaches: a jb the server never spawned is outside it
+        text.ShouldContain("Running `jb` yourself"); // a jb the server never spawned is outside the queue
+        text.ShouldContain("the result carries a `NOTE` that says to build"); // for a file two projects may compile
 
         // The other way a fork appears, a client killing the server outright, and the values the startup line
         // can report for it, derived from their owner so a renamed guarantee cannot leave the guide describing

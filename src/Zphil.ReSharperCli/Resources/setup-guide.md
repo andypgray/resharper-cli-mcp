@@ -234,10 +234,12 @@ argument, an argument without single quotes, a lookup kept in a property, a file
 anything written beside the lookup, and the same lookup in any other file count as an import that needs
 MSBuild to evaluate it.
 
-A cleanup loads the whole solution when:
+Where the solution is itself a `.slnf`, the server writes no filter of its own: the cleanup loads every
+project that filter selects, whatever `files` names and whatever `RESHARPER_MCP_CLEANUP_FILTER` is set to.
+
+Otherwise, a cleanup loads the whole solution when:
 
 - `RESHARPER_MCP_CLEANUP_FILTER` is `off`,
-- the solution is already a `.slnf`,
 - any `files` entry is a wildcard,
 - a file has no owning project, or its nearest project directory holds more than one,
 - a file is not a `.cs` file under a `.csproj` or a `.vb` file under a `.vbproj`: a project's default
@@ -284,8 +286,34 @@ A file two projects compile is still cleaned as one of them sees it. Measured on
 needed, under that project's own `#if`, whether or not the linking project was loaded. Build after cleaning a
 linked or shared file, or clean it with a profile that leaves usings alone, such as `Built-in: Reformat Code`.
 
+The result of a cleanup says when it may have rewritten such a file. For each `.cs` or `.vb` file the call
+names that the run rewrote, or that could not be hashed before or after it, the server reads which of the
+solution's projects in that language may compile the file: a project whose directory holds it, or one with a
+`Compile Include` that could name it. Where two or more may,
+the result carries a `NOTE` that says to build before relying on the result. The note sits above the list of
+files, after the settings warning when there is one. It lists up to ten such files, each with up to two of its
+projects, and counts the rest. The reading is made whether or not the cleanup went through a filter. For a
+`.slnf` solution it covers the projects of the solution the filter names, and the note names that solution as
+the one to build, since a build of the filter can leave out a project that compiles the file. The reading is
+a superset: a project in a directory above that removes the file from its items is still counted, so the note
+can list a file one project compiles. A wildcard entry and a file other than `.cs` or `.vb` are not checked,
+and neither is a file with fewer than two such projects found while the solution or one of its projects in
+that language could not be read in full. The note counts those entries when it has a file to list, and a
+result with no note says nothing about them. A cleanup with `Built-in: Reformat Code` carries no note. A
+cleanup stopped at the cap returns no result and so no note: its timeout message says to build before relying
+on the files it reached.
+
 With `RESHARPER_MCP_LOG_LEVEL=Information`, the log records each decision: the filter and how many of the
-solution's projects it loads, or the reason the cleanup loaded the whole solution.
+solution's projects it loads, or the reason the cleanup loaded the whole solution. A cleanup that loaded the
+whole solution on a cold cache and was stopped at the cap names that reason in its timeout message. Where the
+reason is a wildcard entry, one file, or files whose projects reach every project, the message also says what a
+narrower call can load. Where it is the off switch, the message says that scoping the next call will not help.
+Where the solution or any of its projects could not be read in full, the message names the reason and says
+nothing about scoping, even when the reason is a wildcard entry or one file, since a narrower call can meet the
+same obstacle. For a `.slnf` solution, the log says that the cleanup loaded every project the filter selects,
+and so does the timeout message of a cleanup stopped on a cold cache, which also says that scoping the next
+call will not help.
+A cleanup stopped on a warm cache gets the warm message above, whatever it loaded.
 
 What a killed cold run does leave behind is a partly-built cache that a retry picks up rather than starting
 over — though not from exactly where it stopped, because whatever was in flight when it was killed is

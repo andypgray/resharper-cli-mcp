@@ -76,9 +76,14 @@ internal sealed class JbRunner(
     private const string Speculative = "speculative";
 
     /// <summary>What a <c>cleanupcode</c> killed at the cap cannot rule out, in every cache state.</summary>
-    private const string RewrittenWarning = "Files this run reached before it was stopped may already have been rewritten.";
+    private const string RewrittenWarning =
+        "Files this run reached before it was stopped may already have been rewritten. Build before relying on them: "
+        + "a stopped run does not report which of them more than one project compiles.";
 
-    /// <summary>What a run that loaded the whole solution is told about narrowing <c>files</c>.</summary>
+    /// <summary>
+    ///     What a run that loaded the whole solution is told about narrowing <c>files</c>, where nothing in
+    ///     <c>files</c> made it load the whole solution.
+    /// </summary>
     private const string ScopingCannotHelp =
         "Scoping the next call with `files` will not help — jb analyses the whole solution whatever the report is narrowed to.";
 
@@ -125,10 +130,15 @@ internal sealed class JbRunner(
     ///         strings, so no MCP type reaches this layer.
     ///     </para>
     ///     <para>
-    ///         With a <paramref name="filter" />, which <paramref name="arguments" /> must name in place of the
-    ///         solution, the slot, the lock, the seeding and the cache state still key off the solution, because
-    ///         <c>jb</c> opens the cache generation of the solution a filter names. The filter is written once
-    ///         that lease is held, the one lease its path belongs to (<see cref="CleanupFilter.PathFor" />).
+    ///         <paramref name="scope" /> is the filter's decision for a cleanup. Where it chose a filter, which
+    ///         <paramref name="arguments" /> must name in place of the solution, the slot, the lock, the seeding and
+    ///         the cache state still key off the solution, because <c>jb</c> opens the cache generation of the
+    ///         solution a filter names. The filter is written once that lease is held, the one lease its path
+    ///         belongs to (<see cref="CleanupFilter.PathFor" />).
+    ///     </para>
+    ///     <para>
+    ///         Where <paramref name="scope" /> chose no filter, it is read only to word the timed-out message of a
+    ///         cold run (<see cref="ScopingAdvice" />).
     ///     </para>
     /// </remarks>
     public async Task<ProcessResult> RunAsync(
@@ -136,8 +146,9 @@ internal sealed class JbRunner(
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken,
         Action<string>? onProgress = null,
-        SolutionFilterPlan? filter = null)
+        CleanupScope? scope = null)
     {
+        SolutionFilterPlan? filter = scope?.Filter;
         var timedOut = false;
         try
         {
@@ -198,7 +209,7 @@ internal sealed class JbRunner(
             catch (ProcessTimeoutException exception)
             {
                 timedOut = true;
-                throw new UserErrorException(TimedOutMessage(arguments[0], progress?.FilesSeen ?? 0, cache, filter is not null), exception);
+                throw new UserErrorException(TimedOutMessage(arguments[0], progress?.FilesSeen ?? 0, cache, scope), exception);
             }
 
             if (result.ExitCode != 0)
@@ -539,11 +550,11 @@ internal sealed class JbRunner(
     ///     </para>
     ///     <para>
     ///         The cause and the remedy depend on the <paramref name="cache" /> state the run opened. Any state
-    ///         but warm is read as the cold first run, which a retry resumes, and which scoping cannot shorten
-    ///         except through a filter (<paramref name="throughFilter" />), where the run loads only its files'
-    ///         projects. A warm run was building no cache, so it is promised no resumption: a warm <c>inspectcode</c>
-    ///         is a whole-solution analysis that outgrew the cap, which only raising the cap cures, while a warm
-    ///         <c>cleanupcode</c>'s time grows with the files it rewrites, so narrowing them is the first remedy.
+    ///         but warm is read as the cold first run, which a retry resumes, and is told what
+    ///         <see cref="ScopingAdvice" /> returns for <paramref name="scope" />. A warm run was building no cache,
+    ///         so it is promised no resumption: a warm <c>inspectcode</c> is a whole-solution analysis that outgrew
+    ///         the cap, which only raising the cap cures, while a warm <c>cleanupcode</c>'s time grows with the
+    ///         files it rewrites, so narrowing them is the first remedy.
     ///         Every <c>cleanupcode</c> is warned that files may already be rewritten, whatever the cache state:
     ///         a cold run analyses before it rewrites, but nothing here knows which side of that the cap fell on.
     ///     </para>
@@ -561,7 +572,7 @@ internal sealed class JbRunner(
     ///         comparable run has finished, which a warm state never has.
     ///     </para>
     /// </remarks>
-    private string TimedOutMessage(string subcommand, int filesSeen, JbCacheState cache, bool throughFilter)
+    private string TimedOutMessage(string subcommand, int filesSeen, JbCacheState cache, CleanupScope? scope)
     {
         string cap = $"jb {subcommand} timed out after {DurationFormatter.Format(runTimeout)} and was stopped.\n"
                      + $"That cap is this server's, not jb's own: raise it by setting {JbRunTimeout.Variable} (in seconds) "
@@ -593,16 +604,44 @@ internal sealed class JbRunner(
             ? " " + RewrittenWarning
             : string.Empty;
 
-        string scoping = throughFilter
-            ? string.Empty
-            : ScopingCannotHelp + " ";
-
         return cap
                + "A run that long is almost always a cold ReSharper cache. "
                + recorded
-               + scoping
+               + ScopingAdvice(scope)
                + reached
                + rewritten;
+    }
+
+    /// <summary>
+    ///     Returns what a cold run is told about narrowing the next call, with its trailing space, or nothing.
+    /// </summary>
+    /// <remarks>
+    ///     A run through this server's own filter loaded only its files' projects and what those reference, directly
+    ///     or not, so it is told nothing. Any other run with no reason on record is an inspection. For
+    ///     <see cref="SolutionWideCause.Unread" /> the message stops at the reason, since what a narrower call would
+    ///     load is not known.
+    ///     A message that says scoping will not help speaks to loading, which is almost all of a cold run's time. A
+    ///     cold cleanup whose cap fell while it was rewriting a large batch could be shortened by naming fewer
+    ///     files, and nothing here can tell that run from one stopped while loading, as
+    ///     <see cref="TimedOutMessage" /> says of the files already rewritten. The message claims the common case,
+    ///     and that limit is accepted.
+    /// </remarks>
+    private static string ScopingAdvice(CleanupScope? scope)
+    {
+        if (scope?.Filter is not null) return string.Empty;
+        if (scope?.SolutionWideBecause is not { } reason) return ScopingCannotHelp + " ";
+
+        var because = $"This cleanup loaded the whole solution because {ConfigWarningBanner.SingleLine(reason)}. ";
+        return scope.Cause switch
+        {
+            SolutionWideCause.SolutionFilter =>
+                "This cleanup ran against a solution filter and loaded every project it selects, so scoping the next call with `files` will not help. ",
+            SolutionWideCause.Wildcard => because + "A call that names its files can load only their projects and the projects those reference. ",
+            SolutionWideCause.File => because + "A call without that file can load only its files' projects and the projects those reference. ",
+            SolutionWideCause.EveryProject => because + "A call whose files' projects and their references are fewer projects can load only those. ",
+            SolutionWideCause.Unread => because,
+            _ => because + ScopingCannotHelp + " "
+        };
     }
 
     /// <summary>

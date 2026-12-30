@@ -19,6 +19,16 @@ namespace Zphil.ReSharperCli.Tests.Tools;
 /// </remarks>
 public sealed class ResharperToolsCleanupTests : IDisposable
 {
+    /// <summary>The result of a cleanup that rewrote <c>A/Foo.cs</c>, which project C links.</summary>
+    private const string NotedResult =
+        "NOTE: 1 file(s) in this cleanup may be compiled by more than one project. jb cleans a file as one project "
+        + "sees it, so a using that only another project needs may have been removed. Build before relying on this "
+        + "result. A profile that leaves usings alone, such as \"Built-in: Reformat Code\", cleans such a file "
+        + "without that risk.\n"
+        + "  - A/Foo.cs (changed): A/A.csproj (its directory holds it), C/C.csproj (Compile Include \"../A/Foo.cs\")\n\n"
+        + "Cleanup completed with profile \"Built-in: Full Cleanup\". 1 of 1 file(s) changed on disk:\n"
+        + "  - A/Foo.cs (changed)";
+
     private readonly FakeEnvironment _environment = new();
     private readonly IProcessRunner _processRunner = Substitute.For<IProcessRunner>();
 
@@ -423,6 +433,60 @@ public sealed class ResharperToolsCleanupTests : IDisposable
 
         exception.Message.ShouldBe("File paths must not be blank (files[1] is empty).");
         await _processRunner.DidNotReceive().AnyRun();
+    }
+
+    [Fact]
+    public async Task CleanupAsync_RewroteAFileAnotherProjectLinks_CarriesTheBuildFirstNoteAboveTheSummary()
+    {
+        string solution = PlantLinkedSolutionRewritingFoo();
+
+        string result = await Tools().CleanupAsync(["A/Foo.cs"], solutionPath: solution, cancellationToken: Ct);
+
+        result.ShouldBe(NotedResult);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_SettingsWarningAndASharedFile_PutsTheWarningFirst()
+    {
+        string missing = Path.Combine(_environment.CurrentDirectory, "missing.DotSettings");
+        _environment.SetVariable("JB_SETTINGS_PATH", missing);
+        string solution = PlantLinkedSolutionRewritingFoo();
+
+        string result = await Tools().CleanupAsync(["A/Foo.cs"], solutionPath: solution, cancellationToken: Ct);
+
+        result.ShouldStartWith($"WARNING: JB_SETTINGS_PATH is set to \"{missing}\"");
+        result.ShouldEndWith("\n\n" + NotedResult);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_SharedFileLinkedByALongIncludeAndASqueezedBudget_StillNamesTheFileAndTheSummary()
+    {
+        // A 400-token client budget is 1,000 characters.
+        _environment.SetVariable("MAX_MCP_OUTPUT_TOKENS", "400");
+        string include = "../A/Foo.cs;" + string.Join(";", Enumerable.Range(0, 60).Select(index => $"../Generated/Source{index:000}.cs"));
+        string solution = PlantLinkedSolutionRewritingFoo(include);
+
+        string result = await Tools().CleanupAsync(["A/Foo.cs"], solutionPath: solution, cancellationToken: Ct);
+
+        include.Length.ShouldBeGreaterThan(1_000); // precondition: the Include alone overflows the budget
+        result.ShouldContain("\n  - A/Foo.cs (changed): A/A.csproj (its directory holds it), C/C.csproj (Compile Include \"");
+        result.ShouldContain("Cleanup completed with profile \"Built-in: Full Cleanup\".");
+        result.Length.ShouldBeLessThanOrEqualTo(1_000);
+    }
+
+    /// <summary>
+    ///     Plants three projects with C linking <c>A/Foo.cs</c> through <paramref name="include" />, stubs
+    ///     <c>jb</c> to rewrite that file, and returns the solution's path.
+    /// </summary>
+    private string PlantLinkedSolutionRewritingFoo(string include = "../A/Foo.cs")
+    {
+        string root = _environment.CreateTempDirectory();
+        string solution = SolutionFiles.PlantThreeProjects(root);
+        SolutionFiles.PlantSdkProject(root, "C/C.csproj", $"""<ItemGroup><Compile Include="{include}" Link="Foo.cs" /></ItemGroup>""");
+        string foo = Path.Combine(root, "A", "Foo.cs");
+        JbStubs.AnswerAsHealthyJb(_processRunner, onRun: _ => File.WriteAllText(foo, "cleaned"));
+
+        return solution;
     }
 
     /// <summary>Builds the tool methods over this class's environment and process runner.</summary>

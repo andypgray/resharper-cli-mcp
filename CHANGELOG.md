@@ -17,6 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `report=Markdown` carries the warning too, and so it does for a `JB_SETTINGS_PATH` that names no file. A
   fault in a settings file only `jb` reads, such as a project's own `.DotSettings` that `JB_SETTINGS_PATH`
   does not name, is not reported.
+- `resharper_cleanup` says to build first when it rewrote, or could not hash, a file more than one project may
+  compile. `jb` cleans such a file as one project sees it, and `Built-in: Full Cleanup` can remove a `using`
+  only another project needs (measured 2026-11-14 with `jb` 2026.2.4.1 and 2026.3.0). The result carries a
+  `NOTE`, above its list of files, that lists up to ten such files, each with up to two of the projects that may compile it (one whose
+  directory holds the file, or one with a `Compile Include` that could name it), and counts the rest. The
+  reading covers named `.cs` and `.vb` files, with the cleanup filter on or off. Where the solution is a
+  `.slnf`, it covers the solution the filter names, and the note names that solution as the one to build.
+  Wildcard entries and files it could not read the projects of are counted in the note as not checked, and a
+  result with no note says nothing about them. A cleanup with `Built-in: Reformat Code`, which leaves usings
+  alone, carries no note. A cleanup stopped at the cap returns no result, so its timeout message says to build
+  before relying on the files it reached.
 
 ### Changed
 
@@ -35,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file and the fault, and no file is touched. Repair the file, or pass `profile`. A call that passes `profile` still
   runs, and so does `resharper_inspect`, each with the warning above. A file another process holds locked fails one call, and the
   next call reads it again.
+- The server instructions and the Claude Desktop bundle's description no longer say that a cleanup never
+  changes behavior. The instructions say to re-build where the result carries the note above.
 - Each log entry's opening line carries the id of the server process that wrote it, in a new column after the
   session id: `[timestamp] [level] [session] [pid] [run] [source] message`. One client session can have
   several server processes, one after another across a reconnect or two at once, and each numbers its runs
@@ -63,6 +76,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot be resolved, such as a `Compile` item holding `%00`. The cleanup filter reads that `Compile` item,
   `ProjectReference` or import as one it could not read, and loads the whole solution wherever it needed that
   reading. Such an item or reference hides nothing else the project declares from the build-first note.
+- The timeout message of a `resharper_cleanup` that loaded the whole solution on a cold cache no longer says
+  that scoping the next call with `files` will not help when it can. It names why the cleanup loaded the whole
+  solution and, where the reason is a wildcard entry, one file, or files whose projects reach every project,
+  what a narrower call can load. Where the solution or any of its projects could not be read in full, it names
+  the reason alone. With `RESHARPER_MCP_CLEANUP_FILTER=off` the message names the switch and still says
+  scoping will not help. With a `.slnf` as the solution, the log, and the message of a cleanup stopped on a cold
+  cache, say that the cleanup loaded every project the filter selects, where they said it loaded the whole
+  solution, and they say so with the switch off too. A warm run's message is unchanged. The Claude Desktop
+  bundle's description no longer says that narrowing a cleanup leaves what is analysed unchanged.
 - A `severity`, `detail` or `report` argument is read as one value name. A comma-separated list was read as a
   combination, so `severity: "Suggestion, Error"` ran at `Error` and could come back clean over a solution
   with warnings, and a signed number such as `+2` was accepted under a culture whose plus sign is not `+`.

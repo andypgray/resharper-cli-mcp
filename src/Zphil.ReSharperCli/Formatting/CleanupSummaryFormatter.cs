@@ -149,7 +149,7 @@ internal static class CleanupSummaryFormatter
         };
     }
 
-    private static string StatusLabel(CleanupFileStatus status)
+    internal static string StatusLabel(CleanupFileStatus status)
     {
         return status switch
         {

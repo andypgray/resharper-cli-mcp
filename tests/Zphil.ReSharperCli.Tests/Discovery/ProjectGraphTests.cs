@@ -1592,6 +1592,21 @@ public sealed class ProjectGraphTests : IDisposable
         closure.ShouldHaveDeclined().ShouldStartWith($"{broken} could not be read (");
     }
 
+    [Fact]
+    public void Read_CompileItemBesideOneThatNeedsMSBuild_KeepsTheItemsItCouldRead()
+    {
+        SolutionFiles.PlantSdkProject(
+            _root,
+            "A/A.csproj",
+            """<ItemGroup><Compile Include="Shared/Common.cs;@(Generated)" /><Compile Remove="@(Stale)" /></ItemGroup>""");
+
+        ProjectDeclarations declarations = ShouldHaveRead("A/A.csproj");
+
+        declarations.CompileItems.ShouldHaveDeclined().ShouldContain("declares Compile Include \"@(Generated)\", which needs MSBuild to evaluate");
+        Described(declarations.ReadableCompileItems)
+            .ShouldBe([$"Include {Path.GetFullPath(Path.Combine(_root, "A", "Shared", "Common.cs"))}", "Remove "]);
+    }
+
     [Theory]
     [InlineData("""<Configuration Condition="'$(Mode)' == 'ci'">Release</Configuration>""", new[] { "Common.Release.cs", "Common..cs" })]
     [InlineData("<Configuration>Release</Configuration>", new[] { "Common.Release.cs" })]
@@ -1675,6 +1690,22 @@ public sealed class ProjectGraphTests : IDisposable
         reading.ShouldHaveDeclined().ShouldBe($"{project} imports \"$(Unknown)refs.props\", which needs MSBuild to evaluate");
     }
 
+    [Fact]
+    public void SecondCompiler_FileLinkedByAProjectWhoseImportTakesAConfigurationAsEmpty_IsStillShared()
+    {
+        // A cleanup that rewrites the file says to build first only where this reading finds both projects.
+        SolutionFiles.PlantProject(_root, "A/A.csproj");
+        SolutionFiles.PlantSdkProject(
+            _root,
+            "C/C.csproj",
+            """<PropertyGroup><Configuration Condition="'$(Mode)' == 'ci'">Release</Configuration></PropertyGroup><Import Project="$(Configuration).props" Condition="Exists('$(Configuration).props')" /><ItemGroup><Compile Include="../A/Foo.cs" /></ItemGroup>""");
+
+        SecondCompilerReading reading = CompileOwnership.SecondCompiler(
+            Solution("A/A.csproj", "C/C.csproj"), Path.GetFullPath("A/Foo.cs", _root), new ProjectReadings(_root));
+
+        reading.Shared.ShouldNotBeNull(reading.NotRead).ShouldBe([new MayCompile("A/A.csproj", null), new MayCompile("C/C.csproj", "../A/Foo.cs")]);
+    }
+
     public static TheoryData<string, string> DirectoriesLeftAsWritten()
     {
         TheoryData<string, string> rows = [];
@@ -1683,6 +1714,54 @@ public sealed class ProjectGraphTests : IDisposable
             rows.Add(directory, prefix);
 
         return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(DirectoriesLeftAsWritten))]
+    public void SecondCompiler_FileListedBesideAPathThroughADirectoryLeftAsWritten_IsStillShared(string directory, string prefix)
+    {
+        // The second path of the list needs MSBuild to evaluate it. The first does not, and names the shared file.
+        SolutionFiles.PlantProject(_root, "A/A.csproj");
+        SolutionFiles.PlantSdkProject(
+            _root,
+            $"{directory}/C.csproj",
+            $"""<PropertyGroup><Sources>../A/Foo.cs;{prefix}Other.cs</Sources></PropertyGroup><ItemGroup><Compile Include="$(Sources)" /></ItemGroup>""");
+        ProjectReadings readings = new(Path.Combine(_root, directory));
+
+        SecondCompilerReading reading = CompileOwnership.SecondCompiler(
+            Solution("A/A.csproj", $"{directory}/C.csproj"), Path.GetFullPath("A/Foo.cs", _root), readings);
+
+        reading.Shared.ShouldNotBeNull(reading.NotRead).ShouldBe([new MayCompile("A/A.csproj", null), new MayCompile($"{directory}/C.csproj", "$(Sources)")]);
+    }
+
+    [Theory]
+    [MemberData(nameof(DirectoriesLeftAsWritten))]
+    public void Read_ImportListedBesideAPathThroughADirectoryLeftAsWritten_DeclinesBothItemReadingsAndKeepsTheItemsOfTheFileItRead(
+        string directory,
+        string prefix)
+    {
+        // The second import of the list needs MSBuild to evaluate it, and could hide an item. The first does not, and
+        // names a file that links the shared one.
+        SolutionFiles.PlantProject(_root, "A/A.csproj");
+        SolutionFiles.PlantSdkProject(
+            _root,
+            $"{directory}/C.csproj",
+            $"""<PropertyGroup><Extras>refs.props;{prefix}other.props</Extras></PropertyGroup><Import Project="$(Extras)" />""");
+        SolutionFiles.Plant(_root, $"{directory}/refs.props", ProjectWith("""<Compile Include="../A/Foo.cs" />"""));
+        string project = Path.GetFullPath($"{directory}/C.csproj", _root);
+        string file = Path.GetFullPath("A/Foo.cs", _root);
+        var reason = $"{project} imports \"$(Extras)\", which needs MSBuild to evaluate";
+        ProjectReadings readings = new(Path.Combine(_root, directory));
+
+        ProjectDeclarations declarations = readings.Of(project).ShouldHaveValue();
+        SecondCompilerReading second = CompileOwnership.SecondCompiler(Solution("A/A.csproj", $"{directory}/C.csproj"), file, readings);
+
+        declarations.ShouldSatisfyAllConditions(
+            () => declarations.References.ShouldHaveDeclined().ShouldBe(reason),
+            () => declarations.CompileItems.ShouldHaveDeclined().ShouldBe(reason),
+            () => declarations.ReadableCompileItems.SelectMany(item => item.Paths).ShouldBe([file]),
+            () => second.Shared.ShouldNotBeNull(second.NotRead).ShouldBe(
+                [new MayCompile("A/A.csproj", null), new MayCompile($"{directory}/C.csproj", "../A/Foo.cs")]));
     }
 
     [Fact]

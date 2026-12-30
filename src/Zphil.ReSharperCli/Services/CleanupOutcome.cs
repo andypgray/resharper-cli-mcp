@@ -1,3 +1,5 @@
+using Zphil.ReSharperCli.Discovery;
+
 namespace Zphil.ReSharperCli.Services;
 
 /// <summary>
@@ -5,7 +7,39 @@ namespace Zphil.ReSharperCli.Services;
 ///     <see cref="CleanupEntry" /> per requested <c>files</c> entry, in request order.
 /// </summary>
 /// <remarks>Data only, so it can be rendered at whatever <c>DetailLevel</c> fits the output budget.</remarks>
-internal sealed record CleanupOutcome(string Profile, IReadOnlyList<CleanupEntry> Entries);
+internal sealed record CleanupOutcome(string Profile, IReadOnlyList<CleanupEntry> Entries)
+{
+    /// <summary>
+    ///     Gets what the reading for a second compiling project found over the entries this run rewrote or could
+    ///     not hash.
+    /// </summary>
+    public SharedCompileFindings SharedCompile { get; init; } = SharedCompileFindings.None;
+}
+
+/// <summary>
+///     Represents the entries of one cleanup that more than one project may compile, and how many entries the
+///     reading could not answer for.
+/// </summary>
+/// <remarks>
+///     <paramref name="NotChecked" /> counts each distinct wildcard entry, which only <c>jb</c> expands, and each
+///     distinct entry the run rewrote or could not hash whose reading was not made or could not answer.
+/// </remarks>
+internal sealed record SharedCompileFindings(IReadOnlyList<SharedFile> Shared, int NotChecked)
+{
+    public static SharedCompileFindings None { get; } = new([], 0);
+
+    /// <summary>
+    ///     Gets the solution a caller's solution filter names, when the cleanup ran against one: the build that
+    ///     compiles every project listed, which a build of the filter may not.
+    /// </summary>
+    public string? SolutionBehindFilter { get; init; }
+}
+
+/// <summary>
+///     Represents one entry more than one project may compile: the path as the caller wrote it, what the run did
+///     to it, and the projects.
+/// </summary>
+internal sealed record SharedFile(string Display, CleanupFileStatus Status, IReadOnlyList<MayCompile> Compilers);
 
 /// <summary>
 ///     Represents one requested cleanup target: the path as the caller wrote it, plus what happened to it.

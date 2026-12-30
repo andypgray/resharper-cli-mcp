@@ -46,6 +46,18 @@ internal static partial class SolutionModel
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>
+    ///     Determines whether <paramref name="path" /> is strictly under the directory <paramref name="directory" />.
+    /// </summary>
+    /// <remarks>The two are compared as text, so both must be full paths with their dot segments collapsed.</remarks>
+    internal static bool Contains(string directory, string path)
+    {
+        // A root keeps its separator through the trim, so it takes none of its own.
+        string trimmed = Path.TrimEndingDirectorySeparator(directory);
+        string prefix = Path.EndsInDirectorySeparator(trimmed) ? trimmed : trimmed + Path.DirectorySeparatorChar;
+        return path.Length > prefix.Length && PathComparer.Equals(path[..prefix.Length], prefix);
+    }
+
+    /// <summary>
     ///     Returns every project <paramref name="solutionPath" /> lists, in the order it lists them, or why they
     ///     could not be read.
     /// </summary>

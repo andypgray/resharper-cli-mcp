@@ -84,6 +84,17 @@ public sealed class JbContractFixture : IAsyncLifetime
     /// <summary>The using the linked file needs only in the project that links it.</summary>
     private const string LinkedUsingDirective = "using System.Text;";
 
+    /// <summary>The directory below a solution's that holds the filter a probe runs through.</summary>
+    private const string FilterDirectoryName = "filters";
+
+    private const string SubdirectoryFilterFileName = "Subdirectory.slnf";
+
+    /// <summary>
+    ///     The fixture file <see cref="SubdirectoryFilter" /> names: warning-tier bait, so a run that reaches it
+    ///     reports something.
+    /// </summary>
+    private const string NamedFileName = "Unused.cs";
+
     /// <summary>A file that does not compile, planted only in the broken copy.</summary>
     private const string BrokenFileName = "Broken.cs";
 
@@ -181,6 +192,17 @@ public sealed class JbContractFixture : IAsyncLifetime
     ///     its owner alone.
     /// </summary>
     internal LinkedUsingProbe LinkedUsing { get; private set; } = null!;
+
+    /// <summary>
+    ///     Gets what an inspection through a solution filter in a subdirectory of the solution reported and
+    ///     left in an empty cache home.
+    /// </summary>
+    internal SubdirectoryFilterProbe SubdirectoryFilter { get; private set; } = null!;
+
+    /// <summary>
+    ///     Gets how <c>jb inspectcode</c> read a bracket in an include pattern, in both spellings the server sends.
+    /// </summary>
+    internal BracketIncludeProbe BracketInclude { get; private set; } = null!;
 
     /// <summary>Gets how each subcommand answered an absolute <c>--include</c>.</summary>
     internal RawIncludeProbe RawAbsoluteInclude { get; private set; } = null!;
@@ -287,11 +309,14 @@ public sealed class JbContractFixture : IAsyncLifetime
 
         RawAbsoluteInclude = await ProbeRawAbsoluteIncludeAsync(jbRunner, absoluteMisformatted, cancellationToken);
 
-        BrokenSolutionConfig = await ResolveBrokenSolutionAsync(configResolver, brokenSolutionPath, cancellationToken);
+        BrokenSolutionConfig = await ResolveInCacheHomeAsync(
+            configResolver, brokenSolutionPath, SeamEnvironment.CreateTempDirectory(), cancellationToken);
         BrokenSolutionIssues = await inspectService.RunAsync(
             BrokenSolutionConfig, null, InspectSeverity.Suggestion, cancellationToken);
 
         LinkedUsing = await ProbeLinkedUsingAsync(processRunner, configResolver, cleanupFilter, cleanupService, cancellationToken);
+        SubdirectoryFilter = await ProbeSubdirectoryFilterAsync(configResolver, inspectService, cancellationToken);
+        BracketInclude = await ProbeBracketIncludeAsync(processRunner, configResolver, inspectService, cancellationToken);
     }
 
     public ValueTask DisposeAsync()
@@ -359,19 +384,118 @@ public sealed class JbContractFixture : IAsyncLifetime
         File.Copy(Fixtures.PathTo(LinkedFixtureDirectoryName, LinkedFileName), path, true);
 
         // A pass that fails is an observation like any other: a throw here would fail every contract in the class.
-        try
-        {
-            CleanupOutcome outcome = await cleanupService.RunAsync(
-                config, [LinkedFileName], CleanupService.DefaultProfile, cancellationToken);
-            string text = await File.ReadAllTextAsync(path, cancellationToken);
-            CleanupFileStatus? status = outcome.Entries.FirstOrDefault()?.Status;
+        return await SoftProbe.ObserveAsync(
+            async () =>
+            {
+                CleanupOutcome outcome = await cleanupService.RunAsync(
+                    config, [LinkedFileName], CleanupService.DefaultProfile, cancellationToken);
+                string text = await File.ReadAllTextAsync(path, cancellationToken);
+                CleanupFileStatus? status = outcome.Entries.FirstOrDefault()?.Status;
 
-            return new LinkedUsingPass(status, text.Contains(LinkedUsingDirective, StringComparison.Ordinal), null);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            return new LinkedUsingPass(null, null, DescribeFailure(exception));
-        }
+                return new LinkedUsingPass(status, text.Contains(LinkedUsingDirective, StringComparison.Ordinal), null);
+            },
+            failure => new LinkedUsingPass(null, null, failure));
+    }
+
+    /// <summary>
+    ///     Inspects one file of the solution through a filter planted in a subdirectory of it, naming the file
+    ///     by its absolute path, over an empty cache home, and records what the report and that cache home show.
+    /// </summary>
+    /// <remarks>
+    ///     The filter names its solution as a saved filter does, relative to its own directory, so the path
+    ///     <c>jb</c> reads for the solution is not the spelling the server hashes. The named file is outside
+    ///     the filter's directory, so the include is the whole-path pattern.
+    /// </remarks>
+    private Task<SubdirectoryFilterProbe> ProbeSubdirectoryFilterAsync(
+        ConfigResolver configResolver, InspectService inspectService, CancellationToken cancellationToken)
+    {
+        return SoftProbe.ObserveAsync(
+            async () =>
+            {
+                string filterPath = await PlantSubdirectoryFilterAsync(SolutionPath, cancellationToken);
+                ResolvedConfig config = await ResolveInCacheHomeAsync(
+                    configResolver, filterPath, SeamEnvironment.CreateTempDirectory(), cancellationToken);
+                string namedFile = Path.Combine(Config.SolutionDirectory, NamedFileName);
+
+                IReadOnlyList<InspectIssue> issues = await inspectService.RunAsync(
+                    config, [namedFile], InspectSeverity.Suggestion, cancellationToken);
+
+                return SubdirectoryFilterProbe.From(issues, NamedFileName, config.CacheHome, config.SolutionPath, filterPath);
+            },
+            failure => new SubdirectoryFilterProbe(failure, 0, 0, [], []));
+    }
+
+    /// <summary>
+    ///     Writes a filter over every project of the solution at <paramref name="solutionPath" /> into a
+    ///     subdirectory of it, naming the solution by a path that leads back up, and returns the filter's path.
+    /// </summary>
+    private static async Task<string> PlantSubdirectoryFilterAsync(string solutionPath, CancellationToken cancellationToken)
+    {
+        string directory = Path.Combine(Path.GetDirectoryName(solutionPath)!, FilterDirectoryName);
+        Directory.CreateDirectory(directory);
+
+        IReadOnlyList<SolutionProject> projects = SolutionModel.ReadProjects(solutionPath).Value
+                                                  ?? throw new InvalidOperationException("The fixture solution's projects could not be read.");
+        string filterPath = Path.Combine(directory, SubdirectoryFilterFileName);
+        string solutionFromTheFilter = Path.Combine("..", Path.GetFileName(solutionPath));
+        await File.WriteAllTextAsync(filterPath, SolutionFilterFile.Compose(solutionFromTheFilter, projects), cancellationToken);
+
+        return filterPath;
+    }
+
+    /// <summary>
+    ///     Plants a copy of the fixture solution with the bracket bait in it, builds it, inspects it whole over
+    ///     a cache home of its own, and then inspects the bracketed file and the control in both spellings.
+    /// </summary>
+    /// <remarks>
+    ///     A copy and a cache home of its own, so that no run another contract reads sees a bracketed path.
+    /// </remarks>
+    private Task<BracketIncludeProbe> ProbeBracketIncludeAsync(
+        IProcessRunner processRunner,
+        ConfigResolver configResolver,
+        InspectService inspectService,
+        CancellationToken cancellationToken)
+    {
+        return BracketIncludeProbe.ObserveAsync(
+            async () =>
+            {
+                string solutionPath = PlantSolution(FixtureDirectoryName, SolutionFileName, "bracket");
+                await BracketBait.PlantAsync(Path.GetDirectoryName(solutionPath)!, cancellationToken);
+                await BuildAsync(processRunner, solutionPath, cancellationToken);
+                ResolvedConfig solution = await ResolveInCacheHomeAsync(
+                    configResolver, solutionPath, SeamEnvironment.CreateTempDirectory(), cancellationToken);
+
+                IReadOnlyList<InspectIssue> issues = await inspectService.RunAsync(
+                    solution, null, InspectSeverity.Suggestion, cancellationToken);
+
+                return (solution, issues);
+            },
+            solution => InspectBracketBaitAsync(inspectService, solution, "", cancellationToken),
+            async solution =>
+            {
+                string filterPath = await PlantSubdirectoryFilterAsync(solution.SolutionPath, cancellationToken);
+                ResolvedConfig filtered = await ResolveInCacheHomeAsync(
+                    configResolver, filterPath, solution.CacheHome, cancellationToken);
+
+                return await InspectBracketBaitAsync(inspectService, filtered, solution.SolutionDirectory, cancellationToken);
+            });
+    }
+
+    /// <summary>
+    ///     Inspects the file below <see cref="BracketBait.BracketDirectory" /> and the control through
+    ///     <paramref name="config" />, each named by its path below <paramref name="root" />, which is empty for
+    ///     paths relative to the solution.
+    /// </summary>
+    private static Task<IReadOnlyList<InspectIssue>> InspectBracketBaitAsync(
+        InspectService inspectService, ResolvedConfig config, string root, CancellationToken cancellationToken)
+    {
+        string[] files =
+        [
+            Path.Combine(root, BracketBait.BracketDirectory, BracketBait.FileName),
+            Path.Combine(root, BracketBait.ControlDirectory, BracketBait.FileName)
+        ];
+
+        return inspectService.RunAsync(config, files, InspectSeverity.Suggestion, cancellationToken);
     }
 
     /// <summary>
@@ -410,18 +534,19 @@ public sealed class JbContractFixture : IAsyncLifetime
                 + $"{result.StandardOutput}\n{result.StandardError}");
     }
 
-    /// <summary>Resolves the broken copy against a cache home of its own.</summary>
+    /// <summary>Resolves <paramref name="path" /> with <paramref name="cacheHome" /> as its cache home.</summary>
     /// <remarks>
-    ///     The two copies share a solution file name, which makes each a transplant donor for the other, and a
-    ///     run seeded from a sibling is not the cold run the compilation-error check means to make.
+    ///     For a run that must not meet the cache the main copy filled. The broken copy shares a solution file
+    ///     name with the main one, which makes each a transplant donor for the other, and a run seeded from a
+    ///     sibling is not the cold run the compilation-error check means to make.
     /// </remarks>
-    private async Task<ResolvedConfig> ResolveBrokenSolutionAsync(
-        ConfigResolver configResolver, string brokenSolutionPath, CancellationToken cancellationToken)
+    private async Task<ResolvedConfig> ResolveInCacheHomeAsync(
+        ConfigResolver configResolver, string path, string cacheHome, CancellationToken cancellationToken)
     {
-        SeamEnvironment.SetVariable("JB_CACHE_HOME", SeamEnvironment.CreateTempDirectory());
+        SeamEnvironment.SetVariable("JB_CACHE_HOME", cacheHome);
         try
         {
-            return await configResolver.ResolveAsync(brokenSolutionPath, cancellationToken);
+            return await configResolver.ResolveAsync(path, cancellationToken);
         }
         finally
         {
@@ -523,7 +648,7 @@ public sealed class JbContractFixture : IAsyncLifetime
     ///     line of <c>jb</c>'s output naming one, or a SARIF <c>file://</c> URI, whose last segment is the file
     ///     name all the same.
     /// </summary>
-    private static bool NamesFile(string path, string fileName)
+    internal static bool NamesFile(string path, string fileName)
     {
         // Case-blind: these observations ask whether jb names the file, not how it cases it, and a soft-tier
         // check that read a casing change as drift would report a finding that is not one.

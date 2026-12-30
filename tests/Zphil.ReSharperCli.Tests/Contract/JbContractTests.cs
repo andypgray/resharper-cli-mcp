@@ -260,16 +260,9 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
                 + "run's cache home. resharper_reset_cache will drop nothing and CacheTransplanter will stop "
                 + "seeding, both without an error.");
 
-        // A filtered cleanup queues on the solution's lock because jb opens the solution's generation through a
-        // filter. Keyed by the filter instead, those runs would build a cache that resharper_reset_cache never drops,
-        // and the lock, though it would still keep that cache from forking, would queue more than it needs to.
-        string filterGeneration = CacheHomes.GenerationPathFor(fixture.CacheHome, fixture.FilterPath);
-
-        if (Directory.Exists(filterGeneration))
-            findings.Add(
-                $"A cleanup through a solution filter built a cache generation of its own, "
-                + $"\"{Path.GetFileName(filterGeneration)}\", rather than opening the solution's. "
-                + "resharper_reset_cache will not drop it.");
+        // CleanupFilterCacheProbe says what rides on a cleanup's filter having no cache of its own.
+        CleanupFilterCacheProbe filterCache = await CleanupFilterCacheProbe.ObserveAsync(fixture.CacheHome, fixture.FilterPath);
+        if (filterCache.Finding() is { } filterFinding) findings.Add(filterFinding);
 
         // The leading dot on the rule id is jb's own and nothing documents it. CompilationErrorNote already
         // matches the undotted spelling too, so a rename here is cosmetic rather than a break.
@@ -356,6 +349,12 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
                 + $"in both passes ({LinkedUsingPass.SignatureColumns}: as decided {linked.AsDecided.Signature}; "
                 + $"owner only {linked.OwnerOnly.Signature}). Re-read LinkedUsingProbe and the setup guide's note.");
 
+        // SubdirectoryFilterProbe says which records ride on each premise.
+        findings.AddRange(fixture.SubdirectoryFilter.Findings());
+
+        // BracketIncludeRun says which readings bear the wildcard premise out, and for which subcommand.
+        findings.AddRange(fixture.BracketInclude.Findings());
+
         string majorLine = MajorLineOf(fixture.Installation.Version);
         if (majorLine != JbContractFixture.LastVerifiedMajorLine)
             findings.Add(
@@ -424,6 +423,20 @@ public sealed class JbContractTests(JbContractFixture fixture, ITestOutputHelper
                      ("owner's project only", fixture.LinkedUsing.OwnerOnly)
                  })
             builder.Append($"| Linked file cleanup, {pass} ({LinkedUsingPass.SignatureColumns}) | {run.Signature} |\n");
+
+        builder.Append(
+            $"| Inspect through a filter below its solution ({SubdirectoryFilterProbe.SignatureColumns}) | "
+            + $"{fixture.SubdirectoryFilter.Signature} |\n");
+
+        builder.Append(
+            $"| Bracket probe, whole solution ({BracketBaseline.SignatureColumns}) | {fixture.BracketInclude.Baseline.Signature} |\n");
+
+        foreach ((string spelling, BracketIncludeRun run) in new[]
+                 {
+                     ("relative to the solution", fixture.BracketInclude.Relative),
+                     ("whole path through a filter", fixture.BracketInclude.WholePath)
+                 })
+            builder.Append($"| Bracket in an include, {spelling} ({BracketIncludeRun.SignatureColumns}) | {run.Signature} |\n");
 
         foreach ((string subcommand, ProgressVocabulary vocabulary) in fixture.ProgressVocabularies.OrderBy(entry => entry.Key, StringComparer.Ordinal))
             builder.Append(

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-31
+
 ### Added
 
 - `llms-install.md` gives the commands that install the server as a Codex plugin and update it, beside
@@ -1337,7 +1339,8 @@ Unofficial; not affiliated with or endorsed by JetBrains.
 - Ships as a .NET global tool and MCP server (`PackAsTool` + `PackageType=McpServer`), published to
   NuGet with SLSA build provenance and registered on the MCP registry.
 
-[Unreleased]: https://github.com/andypgray/resharper-cli-mcp/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/andypgray/resharper-cli-mcp/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/andypgray/resharper-cli-mcp/releases/tag/v1.10.0
 [1.9.0]: https://github.com/andypgray/resharper-cli-mcp/releases/tag/v1.9.0
 [1.8.1]: https://github.com/andypgray/resharper-cli-mcp/releases/tag/v1.8.1
 [1.8.0]: https://github.com/andypgray/resharper-cli-mcp/releases/tag/v1.8.0

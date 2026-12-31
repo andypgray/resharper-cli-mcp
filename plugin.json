@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "resharper-cli-mcp",
   "description": "JetBrains ReSharper inspection and cleanup for C#, over MCP. Unofficial — not affiliated with or endorsed by JetBrains.",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "author": { "name": "Andrew Gray" },
   "homepage": "https://github.com/andypgray/resharper-cli-mcp",
   "repository": "https://github.com/andypgray/resharper-cli-mcp",
